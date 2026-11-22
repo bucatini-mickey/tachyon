@@ -19,8 +19,8 @@ Test files are in `tests/`. Sim files are in `src/sim/`.
 | Thin film evaporation | tested-pass | fluid.rs trickle, `Material::evaporate` | interactions2.rs `a_thin_film_evaporates_when_warm_but_a_pool_does_not` |
 | Flow field carries floating things | tested-pass | fluid.rs `record` | vessel.rs `current_carries_a_raft_downstream` |
 | Raft floats, paddled raft conserves water | tested-pass | grid/vessel.rs | vessel.rs |
-| Springs and drains (rivers, sea edge) | tested-pass (indirect) | sim/mod.rs `Source` | worldbuild.rs river/sea; sea.rs; no direct unit test |
-| Liquid pours through a hole broken by a blast | impl-untested | fluid.rs + projectile.rs `explode` | emergent; hull-leak tests are in vessel/sea layers only |
+| Springs and drains (rivers, sea edge) | tested-pass | sim/mod.rs `Source` | interactions3.rs `a_spring_holds_its_cell_topped_up_and_a_drain_empties_it`; also worldbuild.rs river/sea, sea.rs |
+| Liquid pours through a hole broken by a blast | tested-pass | fluid.rs + projectile.rs `explode` | interactions3.rs `water_pours_through_a_hole_a_blast_breaks_in_its_tank` (spilled thin films evaporate, so a little is lost); hull-leak tests are in vessel/sea layers |
 | Liquid soaks into porous ground (soil, sand absorb) | missing | | water lies on soil forever |
 | Liquid flows through doors, grates | missing | | |
 
@@ -28,7 +28,7 @@ Test files are in `tests/`. Sim files are in `src/sim/`.
 
 | Interaction | Status | Lives in | Test / note |
 |---|---|---|---|
-| Smoke rises, diffuses, decays (faster under open sky) | tested-pass (partly) | gas.rs `step` | interactions.rs `smoke_rises_decays_and_pools_under_a_ceiling`; faster decay under open sky untested |
+| Smoke rises, diffuses, decays (faster under open sky) | tested-pass | gas.rs `step` | interactions.rs `smoke_rises_decays_and_pools_under_a_ceiling`; interactions3.rs `gas_decays_faster_under_open_sky_than_under_a_roof` |
 | Wind drifts gas under open sky | tested-pass | gas.rs | elements.rs `fog_drifts_downwind` |
 | No wind indoors / under a roof | tested-pass | gas.rs, light.rs sky | elements.rs `no_rain_or_wind_under_a_roof` |
 | Gas blocks sight above `opacity` | tested-pass (partly) | material.rs, sight | sight.rs `haze_fog_and_smoke_wash_her_out` (sea-scale only; per-cell opacity untested) |
@@ -48,12 +48,12 @@ Test files are in `tests/`. Sim files are in `src/sim/`.
 | Conduction, symmetric, heat conserved | tested-pass | heat.rs `step` | physics.rs `heat_is_conserved` |
 | Sleeping chunks do not leak heat | tested-pass | heat.rs, world wake | physics.rs `heat_does_not_leak_into_sleeping_chunks` |
 | Hot air rises | tested-pass | heat.rs | interactions.rs `hot_air_rises_faster_than_it_sinks` |
-| Sky drift to outdoor temp, deep-earth sink | tested-pass (partly) | heat.rs | interactions.rs `open_air_drifts_to_the_outdoor_temperature_but_a_roofed_room_does_not`; deep-earth sink untested |
+| Sky drift to outdoor temp, deep-earth sink | tested-pass | heat.rs | interactions.rs `open_air_drifts_to_the_outdoor_temperature_but_a_roofed_room_does_not`; interactions3.rs `buried_rock_drifts_to_the_deep_earth_temperature` |
 | Ice melts to water | tested-pass | heat.rs `phase` | interactions.rs `ice_melts_to_water_when_warm` |
 | Water freezes to ice | tested-pass | heat.rs `phase` | interactions.rs `water_freezes_to_ice_when_cold` |
 | Water boils to steam, boiling soaks up heat | tested-pass (indirect) | heat.rs `phase` | via lava test |
 | Lava holds its own temperature, glows | tested-pass | material.rs `self_temp`, `glow` | interactions.rs `lava_holds_its_temperature_and_glows` |
-| Lava melts / ignites what it touches | tested-pass (partly) | heat.rs conduction + `ignite` | interactions.rs `lava_sets_adjacent_wood_alight`; melting untested |
+| Lava melts / ignites what it touches | tested-pass | heat.rs conduction + `ignite`, `phase` | interactions.rs `lava_sets_adjacent_wood_alight`; interactions3.rs `lava_melts_an_ice_wall_it_touches` |
 | Rock melts to lava at high temperature | tested-pass | heat.rs `phase` (`melt`) | interactions.rs `rock_with_a_melting_point_turns_to_lava` (custom material; no standard rock has `melt`) |
 | Different conductors (metal vs wood vs air) | tested-pass | material.rs `conduct`, heat.rs `thermal` | interactions.rs `metal_conducts_heat_far_better_than_wood` |
 | Frostbite / heat damage to creatures from ambient temperature | missing | life/ | burns exist (see Life) |
@@ -68,7 +68,7 @@ Test files are in `tests/`. Sim files are in `src/sim/`.
 | Wind fans fire and pushes it downwind | tested-pass | heat.rs | elements.rs `wind_drives_a_fire_downwind` |
 | Water in cell or beside it quenches fire, and it stays out | tested-pass | heat.rs `burn`, `quench` | elements.rs `water_puts_out_fire_and_it_stays_out` |
 | Fire cannot start in a wet cell (>= 8/64) | tested-pass | heat.rs `burn` | interactions.rs `fire_cannot_start_in_a_wet_cell` |
-| Rain quenches exposed fire, not sheltered | tested-pass (partly) | heat.rs `burn` | elements.rs `rain_puts_out_open_flames` (carried flames); burning cells under rain untested |
+| Rain quenches exposed fire, not sheltered | tested-pass | heat.rs `burn` | elements.rs `rain_puts_out_open_flames` (carried flames); interactions3.rs `rain_puts_out_a_burning_floor_in_the_open_but_not_under_a_roof` (burning cells) |
 | Torch / lantern goes out underwater, hard to light wet | tested-pass | flames.rs | elements.rs `torch_goes_out_underwater_and_is_hard_to_light_wet` |
 | Gale blows out exposed flames, not lanterns | tested-pass | flames.rs | elements.rs `gale_blows_out_torches_but_not_lanterns` |
 | Wet things dry out, faster when warm | tested-pass | flames.rs | interactions.rs `wet_flames_dry_faster_when_warm` |
@@ -141,7 +141,7 @@ Test files are in `tests/`. Sim files are in `src/sim/`.
 | Enough shot breaks a wall | tested-pass | projectile.rs / ballistics | ballistics.rs `enough_shot_breaks_a_wall` |
 | Shot strikes people in its path | tested-pass | projectile.rs `pass` | ballistics.rs |
 | Ball skips on water; plunging ball is spent in metres | tested-pass | sea/ballistics.rs | ballistics.rs |
-| Blast sets flammables alight, makes smoke | tested-pass (ignition) | projectile.rs `explode` | interactions.rs `a_blast_sets_nearby_wood_alight`; smoke untested |
+| Blast sets flammables alight, makes smoke | tested-pass | projectile.rs `explode` | interactions.rs `a_blast_sets_nearby_wood_alight`; interactions3.rs `a_blast_leaves_smoke_at_its_centre` |
 | Blast on water: spout, wave, no fire | missing | projectile.rs | |
 | Blast in a sealed room: pressure, gas pushed out | missing | | |
 | Wind deflects arrows and bolts | missing | projectile.rs | gale does not move shots |
@@ -154,10 +154,10 @@ Test files are in `tests/`. Sim files are in `src/sim/`.
 |---|---|---|---|
 | Walls soak up sound by material (wood 22 dB, stone 50, capped at 60 per line) | tested-pass | sound.rs `wall_loss`, material.rs `sound_loss` | sound.rs `a_shout_is_heard_through_one_wooden_wall_but_not_four_stone_ones` |
 | A closed door takes 18 dB off, an open one nothing | tested-pass | sound.rs `wall_loss`, things.rs `sound_loss` | sound.rs `closing_a_door_between_two_rooms_drops_the_level_by_at_least_15_db` |
-| Rain and wind lift the noise floor outdoors, muffled indoors | tested-pass (rain) | sound.rs `Noise` | sound.rs `rain_drowns_a_whisper_outdoors_but_not_indoors`; wind untested |
+| Rain and wind lift the noise floor outdoors, muffled indoors | tested-pass | sound.rs `Noise` | sound.rs `rain_drowns_a_whisper_outdoors_but_not_indoors`; interactions3.rs `wind_lifts_the_noise_floor_in_the_open_and_less_indoors` |
 | Burning cells lift the floor; a new fire makes a sound | tested-pass | sound.rs `Noise`, scene.rs `tick` | sound.rs `a_fire_starting_is_heard_and_burning_lifts_the_floor` |
-| Flowing water (`flow_x/flow_y`) lifts the floor | impl-untested | sound.rs `Noise` | |
-| A blast makes a sound of `100 + 20 log10(power)` dB | impl-untested | scene.rs `tick`, sound.rs `blast_db` | |
+| Flowing water (`flow_x/flow_y`) lifts the floor | tested-pass | sound.rs `Noise` | interactions3.rs `flowing_water_lifts_the_noise_floor_and_still_water_does_not` (flow set by hand; a real weir not run) |
+| A blast makes a sound of `100 + 20 log10(power)` dB | tested-pass | scene.rs `tick`, sound.rs `blast_db` | interactions3.rs `a_shell_bursting_makes_a_blast_sound_of_100_plus_20_log_power` |
 | Sound goes round corners through open doors | tested-pass | sound.rs `Router` | sound.rs `a_scream_in_a_stone_room_is_heard_down_the_corridor_from_the_open_door` |
 | Floors between levels soak up sound (35 wood, 45 stone) | tested-pass (straight line) | sound.rs `slab_loss` | sound.rs `a_floor_slab_muffles_footsteps_overhead`; the corner search stays on one level |
 | Footsteps by mass and floor (sand quiet, wood loud), only near a listener | tested-pass | scene.rs `footsteps`, sound.rs `footstep_db`, material.rs `footfall` | sound.rs `a_footstep_wakes_a_sleeping_dog_but_not_a_sleeping_person` |
@@ -184,7 +184,7 @@ Test files are in `tests/`. Sim files are in `src/sim/`.
 
 ## Notes for later tasks
 
-- No row is tested-fail (tach-002 added tests/interactions.rs on 31 Oct and tests/interactions2.rs on 15 Nov, 20 rows in all). Biggest untested clusters: light (all of it), gas decay and rise, phase changes other than water-lava, weather generators, worldgen detail.
+- No row is tested-fail (tach-002 added tests/interactions.rs on 31 Oct, tests/interactions2.rs on 15 Nov and tests/interactions3.rs on 22 Nov, 40 tests in all). Biggest untested clusters: light (all of it), gas decay and rise, phase changes other than water-lava, weather generators, worldgen detail.
 - Cheapest high-value tests to write first: ice melt and water freeze, gas conservation, smoke rises and is sealed by a ceiling, blast ignites wood, burning floor under rain, sky light through a doorway.
-- Still impl-untested: liquid pouring through a blast hole. Next to test: deep-earth heat sink, faster smoke decay under open sky, burning cells under rain, blast smoke.
+- Still impl-untested: blows, screams at bad wounds, falls, deaths, walls giving way and doors opening making sounds (needs a creature scene). Partly tested, next to cover: per-cell gas opacity, puddle merging in rain, a bolt (not a blast) through glass, wind pushing vessels in vessel.rs, deep water avoided (not just costed) in pathing.
 - Biggest missing behaviours: immiscible liquids (oil), flammable gas, plant growth, condensation, lightning, porous ground.
