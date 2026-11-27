@@ -313,17 +313,18 @@ fn look_around(life: &Life, i: usize, world: &World, things: &Things, pos: Pos) 
     if life.creatures[i].caps.sight <= 0.0 {
         return out;
     }
-    for (j, o) in life.creatures.iter().enumerate() {
-        if j == i || !o.alive {
-            continue;
-        }
-        let Some(p) = things.get(o.thing).map(|t| t.pos()) else { continue };
-        let dist = p.dist2d(pos);
-        if dist <= SIGHT && (p.z - pos.z).abs() <= 1 && sees(world, things, pos, p) {
-            out.push(Seen { idx: j, id: o.thing, pos: p, dist });
+    // This level and the ones just above and below.
+    for dz in -1..=1 {
+        for (id, t) in things.near(pos.offset(0, 0, dz), SIGHT) {
+            let Some(&j) = life.index.get(&id) else { continue };
+            let p = t.pos();
+            if j != i && life.creatures[j].alive && sees(world, things, pos, p) {
+                out.push(Seen { idx: j, id, pos: p, dist: p.dist2d(pos) });
+            }
         }
     }
-    out.sort_by_key(|s| s.dist);
+    // Nearest first; between equals, the creature added first.
+    out.sort_by_key(|s| (s.dist, s.idx));
     out
 }
 
@@ -487,14 +488,10 @@ fn find_food(life: &Life, i: usize, world: &World, things: &Things, pos: Pos) ->
     let c = &life.creatures[i];
     let diet = life.species_of(c).diet;
     let mut spots: HashSet<Pos> = HashSet::new();
-    for (_, t) in things.iter() {
-        let p = t.pos();
-        if p.z != pos.z || p.dist2d(pos) > 30 {
-            continue;
-        }
+    for (_, t) in things.near(pos, 30) {
         if let Some(f) = things.kind_of(t).food {
             if (f.meat && diet.meat) || (!f.meat && diet.plants) {
-                spots.insert(p);
+                spots.insert(t.pos());
             }
         }
     }

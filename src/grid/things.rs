@@ -201,6 +201,15 @@ struct Slot {
     thing: Option<Thing>,
 }
 
+/// Edge of the squares `Things::near` searches by (the world's chunk size).
+const BUCKET: i32 = 16;
+
+/// Which square of which level a position falls in. `div_euclid` rounds down
+/// for negative numbers too, like Python's `//`.
+fn bucket(p: Pos) -> (i32, i32, i32) {
+    (p.x.div_euclid(BUCKET), p.y.div_euclid(BUCKET), p.z)
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Things {
     kinds: Vec<ThingKind>,
@@ -208,6 +217,9 @@ pub struct Things {
     slots: Vec<Slot>,
     free: Vec<u32>,
     at: HashMap<Pos, Vec<u32>>,
+    /// The same things again by square of [`BUCKET`] cells on a level, so
+    /// [`Things::near`] need not look at everything in the world.
+    buckets: HashMap<(i32, i32, i32), Vec<u32>>,
     count: usize,
     /// Doors opened by walking into them since the scene last looked, for
     /// the sound of it. `Scene::tick` empties it; without a scene it stops
@@ -258,7 +270,7 @@ impl Things {
             self.slots.push(Slot { gen: 0, thing: Some(thing) });
             (self.slots.len() - 1) as u32
         };
-        self.at.entry(pos).or_default().push(index);
+        self.place(pos, index);
         self.count += 1;
         ThingId { index, gen: self.slots[index as usize].gen }
     }
@@ -272,15 +284,29 @@ impl Things {
             slot.gen = slot.gen.wrapping_add(1);
             self.free.push(id.index);
             self.count -= 1;
-            Self::unindex(&mut self.at, t.pos, id.index);
+            self.unplace(t.pos, id.index);
         }
     }
 
-    fn unindex(at: &mut HashMap<Pos, Vec<u32>>, pos: Pos, index: u32) {
-        if let Some(v) = at.get_mut(&pos) {
+    /// Add a thing to both position indexes.
+    fn place(&mut self, pos: Pos, index: u32) {
+        self.at.entry(pos).or_default().push(index);
+        self.buckets.entry(bucket(pos)).or_default().push(index);
+    }
+
+    /// Take it out of both.
+    fn unplace(&mut self, pos: Pos, index: u32) {
+        Self::unindex(&mut self.at, pos, index);
+        Self::unindex(&mut self.buckets, bucket(pos), index);
+    }
+
+    /// `K` is any key a `HashMap` can use (a generic, like a duck-typed dict
+    /// helper in Python, but checked when compiling).
+    fn unindex<K: std::hash::Hash + Eq>(map: &mut HashMap<K, Vec<u32>>, key: K, index: u32) {
+        if let Some(v) = map.get_mut(&key) {
             v.retain(|&j| j != index);
             if v.is_empty() {
-                at.remove(&pos);
+                map.remove(&key);
             }
         }
     }
@@ -316,8 +342,8 @@ impl Things {
             return;
         }
         t.pos = pos;
-        Self::unindex(&mut self.at, old, id.index);
-        self.at.entry(pos).or_default().push(id.index);
+        self.unplace(old, id.index);
+        self.place(pos, id.index);
     }
 
     /// Everything in one cell.
@@ -326,6 +352,23 @@ impl Things {
             let s = &self.slots[i as usize];
             s.thing.as_ref().map(|t| (ThingId { index: i, gen: s.gen }, t))
         })
+    }
+
+    /// Everything on `pos`'s level within `radius` cells of it east-west and
+    /// north-south (a square, matching `Pos::dist2d`). The order is the same
+    /// for the same history of spawns and moves, but is not sorted: sort the
+    /// results if it matters which comes first.
+    pub fn near(&self, pos: Pos, radius: i32) -> impl Iterator<Item = (ThingId, &Thing)> + '_ {
+        let (lo, hi) = (bucket(pos.offset(-radius, -radius, 0)), bucket(pos.offset(radius, radius, 0)));
+        (lo.1..=hi.1)
+            .flat_map(move |by| (lo.0..=hi.0).map(move |bx| (bx, by, pos.z)))
+            .filter_map(move |key| self.buckets.get(&key))
+            .flatten()
+            .filter_map(move |&i| {
+                let s = &self.slots[i as usize];
+                let t = s.thing.as_ref()?;
+                (t.pos.dist2d(pos) <= radius).then_some((ThingId { index: i, gen: s.gen }, t))
+            })
     }
 
     /// Every thing in the world.
