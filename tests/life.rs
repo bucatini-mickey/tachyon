@@ -455,3 +455,40 @@ fn walking_speed_is_metres_per_second_whatever_the_tick() {
     assert!((t1 - t05).abs() / t05 <= 0.05, "halving the tick: {t1} s vs {t05} s");
     assert!((t2 - t1).abs() / t1 <= 0.05, "halving the tick: {t2} s vs {t1} s");
 }
+
+/// The temperaments of `n` creatures of one species, in the order added.
+fn tempers(seed: u64, sp: tachyon::life::species::Species, n: usize) -> Vec<tachyon::life::species::Temperament> {
+    let mats = Materials::standard();
+    let mut s = Scene::new(World::new(8, 8, 2, mats), Things::new(), Clock::new(2.0, 12.0), seed);
+    let k = kinds(&mut s);
+    let sp = s.life.add_species(sp);
+    (0..n)
+        .map(|_| {
+            let id = spawn(&mut s, k.dog, sp, Pos::new(1, 1, 1));
+            s.life.get(id).unwrap().temperament
+        })
+        .collect()
+}
+
+#[test]
+fn two_dogs_differ_and_the_same_seed_gives_the_same_dogs() {
+    let a = tempers(5, species::dog(), 8);
+    assert_ne!(a[0], a[1], "two dogs share one temperament");
+    assert_eq!(a, tempers(5, species::dog(), 8));
+    assert_ne!(a, tempers(6, species::dog(), 8));
+}
+
+#[test]
+fn temperament_stays_near_the_species_and_within_range() {
+    use tachyon::life::species::{Temperament, TEMPERAMENT_JITTER};
+    // Species values at the ends of the scale, where the clamp matters.
+    let mut sp = species::dog();
+    sp.temperament = Temperament { aggression: 0.0, courage: 1.0, loyalty: 0.5 };
+    let all = tempers(9, sp, 200);
+    for t in &all {
+        assert!((0.0..=TEMPERAMENT_JITTER).contains(&t.aggression), "{t:?}");
+        assert!((1.0 - TEMPERAMENT_JITTER..=1.0).contains(&t.courage), "{t:?}");
+        assert!((t.loyalty - 0.5).abs() <= TEMPERAMENT_JITTER + 1e-6, "{t:?}");
+    }
+    assert!(all.iter().any(|t| t.loyalty < 0.4) && all.iter().any(|t| t.loyalty > 0.6), "the jitter is hardly used");
+}

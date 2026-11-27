@@ -35,7 +35,7 @@ use crate::world::{World, FULL};
 use body::{Body, Capacities, Cause, DamageKind, Does, Height, Injury, Tissue, WoundKind};
 use mind::{Control, Goal, Mind};
 use needs::{Needs, Surroundings};
-use species::{Attack, Species};
+use species::{Attack, Species, Temperament};
 use std::collections::HashMap;
 
 pub type SpeciesId = u16;
@@ -60,6 +60,9 @@ pub struct Creature {
     /// Proficiency 0..1 per registered skill, indexed by `SkillId`; always as
     /// long as `Life::skills` (see `skills.rs`).
     pub skills: Vec<f32>,
+    /// This one's own temper: its species' with a little random difference,
+    /// set by `Life::add`. A game may overwrite it.
+    pub temperament: Temperament,
     /// Levels fallen so far in the current fall.
     falling: i32,
     /// Seconds of exposure to fire since the last burn.
@@ -194,6 +197,9 @@ pub struct Life {
     /// Floors grazing animals eat.
     pub grazing: Vec<MatId>,
     pub rng: Rng,
+    /// Dice for temperaments only, so adding a creature does not shift what
+    /// `rng` rolls for everything else.
+    temper_rng: Rng,
     last_secs: Option<f64>,
     /// Water drunk but not yet taken from the world (it goes a unit at a time).
     drunk_ml: f32,
@@ -212,6 +218,7 @@ impl Life {
             drinkable: Vec::new(),
             grazing: Vec::new(),
             rng: Rng::new(seed ^ 0x11FE),
+            temper_rng: Rng::new(seed ^ 0x7E3F),
             last_secs: None,
             drunk_ml: 0.0,
         }
@@ -241,6 +248,7 @@ impl Life {
             out: false,
             caps: Capacities::default(),
             skills: vec![0.0; self.skills.len()],
+            temperament: sp.temperament.jittered(&mut self.temper_rng),
             falling: 0,
             scorch: 0.0,
         };
@@ -545,7 +553,7 @@ impl Life {
             if retaliating || j == ti || j == ai || !other.alive || other.mind.faction != faction || other.mind.control != Control::Ai {
                 continue;
             }
-            let loyalty = species[other.species as usize].temperament.loyalty;
+            let loyalty = other.temperament.loyalty;
             if loyalty <= 0.0 {
                 continue;
             }

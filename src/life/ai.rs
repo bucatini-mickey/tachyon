@@ -361,7 +361,7 @@ fn urgent(life: &mut Life, i: usize, world: &World, _things: &Things, pos: Pos, 
     }
     if let Some((th, anger)) = nearest {
         let mine = strength(life, i).max(0.1);
-        let t = sp.temperament;
+        let t = c.temperament;
         let health = c.caps.blood.min(1.0) * c.caps.moving.max(0.2);
         let nerve = t.courage + 0.5 * t.aggression + 0.5 * anger.min(2.0) + 0.3 * health - 0.05 * c.caps.pain - 0.6 * (1.0 - health);
         let odds = danger / mine;

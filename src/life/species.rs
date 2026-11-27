@@ -5,6 +5,7 @@
 use super::body::{BodyPlan, DamageKind, Does, Tissue};
 use super::needs::NeedRates;
 use crate::color::Rgb;
+use crate::rng::Rng;
 use crate::sound::{DOG_HEARING, HUMAN_HEARING};
 use crate::things::KindId;
 
@@ -36,6 +37,22 @@ pub struct Temperament {
     pub courage: f32,
     /// Joins in when one of its own is attacked.
     pub loyalty: f32,
+}
+
+/// How far one creature's temperament may differ from its species', each way.
+pub const TEMPERAMENT_JITTER: f32 = 0.15;
+
+impl Temperament {
+    /// One individual's version: each trait moved by up to
+    /// [`TEMPERAMENT_JITTER`] either way and kept within 0..1.
+    ///
+    /// Rust note: `self` here is a copy (the type derives `Copy`), so the
+    /// species' own values cannot change. In Python, `t = species.temperament`
+    /// would give a second name for the same object; here it gives a new one.
+    pub fn jittered(self, rng: &mut Rng) -> Temperament {
+        let mut vary = |v: f32| (v + (rng.f32() * 2.0 - 1.0) * TEMPERAMENT_JITTER).clamp(0.0, 1.0);
+        Temperament { aggression: vary(self.aggression), courage: vary(self.courage), loyalty: vary(self.loyalty) }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
