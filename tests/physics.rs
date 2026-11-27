@@ -236,3 +236,57 @@ fn water_on_lava_makes_obsidian_and_steam() {
     assert!(made_obsidian, "no obsidian formed");
     assert!(made_steam, "no steam formed");
 }
+
+#[test]
+fn conductance_is_clamped_at_registration() {
+    use tachyon::material::MAX_CONDUCT;
+    let mut mats = Materials::standard();
+    for id in 0..mats.len() {
+        let m = mats.get(id as MatId);
+        assert!(m.conduct <= MAX_CONDUCT, "standard material {} conducts {}", m.name, m.conduct);
+    }
+    let hot = mats.add(Material { name: "superconductor".into(), conduct: 0.5, ..Default::default() });
+    assert_eq!(mats.get(hot).conduct, MAX_CONDUCT);
+}
+
+#[test]
+fn hot_spot_in_a_keen_conductor_never_overshoots() {
+    let mut mats = Materials::standard();
+    // Heat capacity 1 (as air) is the harder case: nothing damps the step.
+    let id = mats.add(Material { name: "superconductor".into(), conduct: 0.5, heat_cap: 1.0, ..Default::default() });
+    let mut world = World::new(11, 11, 5, mats);
+    world.ambient = 20.0;
+    world.ground_temp = 20.0;
+    for z in 0..5 {
+        for y in 0..11 {
+            for x in 0..11 {
+                world.set_tile(Pos::new(x, y, z), Tile::Wall, id);
+                world.set_temp(Pos::new(x, y, z), 20.0);
+            }
+        }
+    }
+    // Dead centre, so no edge is nearer on one side than the other.
+    let mid = Pos::new(5, 5, 2);
+    world.set_temp(mid, 500.0);
+    let around = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)];
+    let mut sim = Sim::new(5);
+    let mut hottest = 500.0;
+    for t in 0..200 {
+        // Keep every level simulated: a level that dozes off holds its heat,
+        // which is the sleeping-chunk rule, not the stability tested here.
+        world.wake.wake_all();
+        sim.step(&mut world, t);
+        let centre = world.temp[world.idx(mid.x, mid.y, mid.z)];
+        for (dx, dy, dz) in around {
+            let n = world.temp[world.idx(mid.x + dx, mid.y + dy, mid.z + dz)];
+            assert!(centre >= n - 0.01, "tick {t}: hot spot {centre} fell below a neighbour {n}");
+        }
+        for &v in &world.temp {
+            assert!((19.99..=500.01).contains(&v), "tick {t}: temperature {v} out of range");
+        }
+        let now = world.temp.iter().fold(0.0f32, |a, &v| a.max(v));
+        assert!(now <= hottest + 0.01, "tick {t}: the hottest cell rose from {hottest} to {now}");
+        hottest = now;
+    }
+    assert!(world.temp[world.idx(mid.x, mid.y, mid.z)] < 100.0, "the heat should have spread");
+}

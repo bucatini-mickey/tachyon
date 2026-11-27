@@ -49,8 +49,9 @@ pub struct Material {
     /// Walls of this material let light and sight through (glass, ice).
     pub transparent: bool,
 
-    /// Thermal conductance between neighbouring cells, per tick. Keep
-    /// at or below about 0.12 so the explicit heat step stays stable.
+    /// Thermal conductance between neighbouring cells, per tick.
+    /// [`Materials::add`] lowers anything above [`MAX_CONDUCT`] to it, so the
+    /// explicit heat step stays stable.
     pub conduct: f32,
     /// Heat capacity relative to air.
     pub heat_cap: f32,
@@ -143,6 +144,12 @@ impl Material {
     }
 }
 
+/// The highest `conduct` a registered material may have. With convection a cell
+/// trades heat with its six neighbours at up to 7.2 times this per tick; past
+/// 1 (divided by `heat_cap`) it would overshoot them and oscillate. Stable for
+/// a `heat_cap` of 0.9 or more, which covers every standard material.
+pub const MAX_CONDUCT: f32 = 0.12;
+
 /// The material registry. Look materials up by name once at start-up and keep
 /// the `MatId`s; lookups by id are a plain array index.
 #[derive(Clone, Debug)]
@@ -175,7 +182,11 @@ impl Materials {
         m
     }
 
-    pub fn add(&mut self, m: Material) -> MatId {
+    /// Register a material. `conduct` above [`MAX_CONDUCT`] is lowered to it
+    /// (a later change through `get_mut` is not checked).
+    pub fn add(&mut self, mut m: Material) -> MatId {
+        // `mut` on the argument: we own `m` (it was moved in), so we may edit it.
+        m.conduct = m.conduct.min(MAX_CONDUCT);
         let id = self.list.len() as MatId;
         self.names.insert(m.name.clone(), id);
         self.list.push(m);
