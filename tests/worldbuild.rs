@@ -3,7 +3,7 @@
 use tachyon::atlas::{Atlas, Feature, River, GROUND, REGION};
 use tachyon::blueprint::Blueprint;
 use tachyon::prelude::*;
-use tachyon::worldgen::{generate, BiomeDef, GenSettings};
+use tachyon::worldgen::{generate, generate_with, BiomeDef, FlowSettings, GenSettings};
 
 fn settings() -> GenSettings {
     let mats = Materials::standard();
@@ -149,4 +149,46 @@ fn generation_is_deterministic_and_regions_line_up() {
     }
     // Rivers carve against their whole path, so a few cells may differ.
     assert!(same * 100 / total >= 97, "only {same}/{total} columns match");
+}
+
+/// FNV-1a over every array worldgen fills and over the sources it returns.
+/// (FNV is a tiny hash: xor in each byte, multiply by a prime. No dependency needed.)
+fn fingerprint(g: &tachyon::worldgen::Generated) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    let mut put = |b: u8| {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    };
+    let w = &g.world;
+    (0..w.len()).for_each(|i| {
+        put(w.tile[i] as u8);
+        w.mat[i].to_le_bytes().iter().for_each(|&b| put(b));
+        put(w.fluid[i]);
+    });
+    put(g.sea_z as u8);
+    for s in &g.sources {
+        [s.pos.x, s.pos.y, s.pos.z].iter().for_each(|v| v.to_le_bytes().iter().for_each(|&b| put(b)));
+        s.rate.to_le_bytes().iter().for_each(|&b| put(b));
+    }
+    h
+}
+
+/// Recorded from the generator as it was before tach-022 (discharge).
+const GOLDEN: [u64; 3] = [16871327260847000564, 10972179082221396340, 8797857023553368470];
+
+#[test]
+fn an_atlas_without_relief_generates_exactly_as_before_discharge_existed() {
+    let a = island();
+    assert!(a.relief.is_none());
+    let mut marsh = settings();
+    marsh.seed = 9;
+    marsh.biomes[1].puddles = 0.3;
+    marsh.biomes[1].roughness = 3.0;
+    let flow = FlowSettings::default();
+    // `generate` and `generate_with` must both give the old world, byte for byte.
+    for (k, (set, rect)) in [(settings(), (0, 0, 6, 6)), (settings(), (1, 1, 3, 4)), (marsh, (0, 0, 6, 6))].into_iter().enumerate() {
+        let (x, y, w, h) = rect;
+        assert_eq!(fingerprint(&generate(&a, &set, x, y, w, h)), GOLDEN[k], "fixture {k} changed");
+        assert_eq!(fingerprint(&generate_with(&a, &set, &flow, x, y, w, h)), GOLDEN[k], "fixture {k} changed via generate_with");
+    }
 }

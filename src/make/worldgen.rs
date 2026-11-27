@@ -17,7 +17,8 @@
 //!
 //! The same atlas and seed always give the same world.
 
-use crate::atlas::{Atlas, Feature, GROUND, REGION};
+use crate::atlas::{Atlas, Feature, Relief, GROUND, REGION};
+use crate::hydro::{self, HydroSettings, ReliefFlow};
 use crate::geom::Pos;
 use crate::material::{MatId, Materials};
 use crate::noise::{fbm2, value2};
@@ -84,8 +85,193 @@ impl Generated {
     }
 }
 
+/// How water on an eroded atlas becomes rivers and lakes (only used when the
+/// atlas has a [`Relief`]; an atlas without one ignores all this).
+#[derive(Clone, Debug)]
+pub struct FlowSettings {
+    /// Runoff per atlas cell, the discharge a cell must have to be a river,
+    /// and river width (m) = `width_k` x sqrt(discharge). One model, one set of
+    /// numbers: pass the same ones to `hydro::route` and the world matches.
+    pub hydro: HydroSettings,
+    /// River depth in levels = `depth_k` x discharge^0.4 (at least 1).
+    pub depth_k: f32,
+    /// Liquid units per tick a spring gives for each m^3/s of discharge it
+    /// stands for. (A cell holds 64 units, so 16 is a quarter cell a tick.)
+    pub spring_k: f32,
+}
+
+impl Default for FlowSettings {
+    fn default() -> Self {
+        FlowSettings { hydro: HydroSettings::default(), depth_k: 0.4, spring_k: 16.0 }
+    }
+}
+
+/// What carving the water network of an eroded atlas leaves behind.
+struct Channels {
+    /// Per 1 m cell: (bed level, water surface level), metres above sea.
+    /// The water fills the cells from the bed up to just under the surface.
+    cells: Vec<Option<(i32, i32)>>,
+    /// Springs and drains as (cell, units per tick); placed once sea_z is known.
+    springs: Vec<(usize, i16)>,
+    drains: Vec<(usize, i16)>,
+}
+
+/// Cut the rivers of `fl` into the 1 m ground `height` (the local area is
+/// `w` x `h` cells at world offset `ox`, `oy`). `lake` is the lake surface
+/// level over each 1 m cell that belongs to a lake, else 0.
+///
+/// Every relief cell with enough discharge is a node; each node's channel runs
+/// from its centre to its receiver's. Nodes are walked upstream first (sorted
+/// by discharge, which only grows downstream), carrying the water surface
+/// `s`: it can only fall, and it never rises above the lowest bank, so a river
+/// never runs uphill and never spills over its banks. A lake's outlet starts
+/// the river below it at the lake's own level.
+#[allow(clippy::too_many_arguments)]
+fn carve_channels(rel: &Relief, fl: &ReliefFlow, fs: &FlowSettings, height: &[i32], lake: &[i32], w: i32, h: i32, ox: i32, oy: i32) -> Channels {
+    let cm = rel.cell_m();
+    let n = fl.receiver.len();
+    let at = |x: i32, y: i32| (y * w + x) as usize;
+    // Relief cell kinds. A "lake outlet" is the last lake cell before the lake's
+    // water leaves; it is a node whose water starts at the lake level.
+    let lake_of = |i: usize| fl.lake[i];
+    let is_node = |i: usize| -> bool {
+        let land = rel.height[i] >= 0.0;
+        match lake_of(i) {
+            None => land && fl.discharge[i] >= fs.hydro.threshold,
+            Some(_) => fl.receiver[i] != i && lake_of(fl.receiver[i]).is_none(),
+        }
+    };
+    let mut order: Vec<usize> = (0..n).filter(|&i| is_node(i)).collect();
+    order.sort_by(|&a, &b| fl.discharge[a].total_cmp(&fl.discharge[b]).then(a.cmp(&b)));
+    let mut out = Channels { cells: vec![None; (w * h) as usize], springs: Vec::new(), drains: Vec::new() };
+    // The lake outlet a lake cell's water leaves by.
+    let outlet_of = |mut c: usize| -> usize {
+        while fl.receiver[c] != c && lake_of(fl.receiver[c]).is_some() {
+            c = fl.receiver[c];
+        }
+        c
+    };
+    let mut s_in = vec![i32::MAX; n]; // highest surface the water arriving at a node may have
+    let mut donated = vec![0.0f32; n]; // discharge the nodes upstream already account for
+    let mut units_in = vec![0.0f32; n]; // spring units upstream of a node
+    let mut ext_in = vec![0.0f32; n]; // units arriving from nodes wholly outside the area
+    for &i in &order {
+        let q = fl.discharge[i];
+        let lake_level = lake_of(i).map(|l| l.round() as i32);
+        let half = (fs.hydro.width_k * q.sqrt() / 2.0).max(1.0);
+        let depth = ((fs.depth_k * q.powf(0.4)).round() as i32).max(1);
+        let m = fl.receiver[i];
+        let centre = |c: usize| ((c as i32 % rel.w) as f32 * cm + cm / 2.0 - ox as f32, (c as i32 / rel.w) as f32 * cm + cm / 2.0 - oy as f32);
+        let (p0, p1) = (centre(i), centre(m));
+        let len = ((p1.0 - p0.0).powi(2) + (p1.1 - p0.1).powi(2)).sqrt();
+        let steps = if m == i { 0 } else { (len / 0.5).ceil().max(1.0) as i32 };
+        let mut s = s_in[i];
+        if let Some(l) = lake_level {
+            s = s.min(l);
+        }
+        let rr = half.ceil() as i32;
+        let (mut first, mut last): (Vec<usize>, Vec<usize>) = (Vec::new(), Vec::new());
+        let mut leaves_area = false;
+        for k in 0..=steps {
+            let t = if steps == 0 { 0.0 } else { k as f32 / steps as f32 };
+            let (px, py) = (p0.0 + (p1.0 - p0.0) * t, p0.1 + (p1.1 - p0.1) * t);
+            let (cx, cy) = (px.round() as i32, py.round() as i32);
+            if cx < 0 || cy < 0 || cx >= w || cy >= h {
+                leaves_area |= !last.is_empty();
+                continue;
+            }
+            // Lowest dry bank around here (sea and lake cells are not banks).
+            let mut ground = i32::MAX;
+            for dy in -rr - 1..=rr + 1 {
+                for dx in -rr - 1..=rr + 1 {
+                    let j = at((cx + dx).clamp(0, w - 1), (cy + dy).clamp(0, h - 1));
+                    if height[j] >= 0 && lake[j] == 0 {
+                        ground = ground.min(height[j]);
+                    }
+                }
+            }
+            if ground == i32::MAX {
+                ground = 0;
+            }
+            // One level of freeboard, except on the outlet of a lake, which
+            // leaves at the lake's own level.
+            let freeboard = if lake_level.is_some() { 0 } else { 1 };
+            s = s.min((ground - freeboard).max(0));
+            let mut stamped = Vec::new();
+            for dy in -rr..=rr {
+                for dx in -rr..=rr {
+                    let (x, y) = (cx + dx, cy + dy);
+                    if x < 0 || y < 0 || x >= w || y >= h || ((dx * dx + dy * dy) as f32).sqrt() > half + 0.3 {
+                        continue;
+                    }
+                    let j = at(x, y);
+                    if height[j] < 0 || lake[j] > 0 {
+                        continue;
+                    }
+                    let (b, top) = (s - depth, s);
+                    out.cells[j] = Some(out.cells[j].map_or((b, top), |(b0, t0)| (b.min(b0), top.min(t0))));
+                    stamped.push(j);
+                }
+            }
+            if !stamped.is_empty() {
+                if first.is_empty() {
+                    first = stamped.clone();
+                }
+                last = stamped;
+            }
+        }
+        // Whatever this node carries is its donors' water plus its own runoff.
+        let target = if m == i { i } else if lake_of(m).is_some() { outlet_of(m) } else { m };
+        let own = (q - donated[i]).max(0.0);
+        let own_units = (own * fs.spring_k).round() as i32;
+        let mut units = units_in[i];
+        if first.is_empty() {
+            // Wholly outside the area: its water arrives as springs where the
+            // river first comes in.
+            if target != i {
+                ext_in[target] += ext_in[i] + own_units as f32;
+            }
+        } else {
+            let total = own_units + ext_in[i].round() as i32;
+            if total >= 1 {
+                // A cell takes at most 64 units, so a big spring is several cells.
+                let k = ((total + 47) / 48).min(first.len() as i32).max(1);
+                for &j in first.iter().take(k as usize) {
+                    out.springs.push((j, ((total + k - 1) / k).min(255) as i16));
+                }
+                units += total as f32;
+            }
+        }
+        if m == i || leaves_area {
+            // Where a river leaves the map the water has to go somewhere,
+            // or it would back up and spill over the banks.
+            let total = (units * 1.25).ceil() as i32;
+            if total >= 1 && !last.is_empty() {
+                let k = last.len() as i32;
+                for &j in &last {
+                    out.drains.push((j, -((total + k - 1) / k).min(255) as i16));
+                }
+            }
+        }
+        if m != i {
+            s_in[target] = s_in[target].min(s);
+            donated[target] += q;
+            units_in[target] += units;
+        }
+    }
+    out
+}
+
 /// Generate atlas cells `ax0..ax0+aw`, `ay0..ay0+ah`.
 pub fn generate(atlas: &Atlas, set: &GenSettings, ax0: i32, ay0: i32, aw: i32, ah: i32) -> Generated {
+    generate_with(atlas, set, &FlowSettings::default(), ax0, ay0, aw, ah)
+}
+
+/// Like [`generate`], with the water model's settings. An atlas that has been
+/// eroded (it carries a relief) gets rivers and lakes from the discharge of
+/// the land itself, on top of any drawn rivers; any other atlas is generated
+/// from its drawn rivers alone, exactly as before.
+pub fn generate_with(atlas: &Atlas, set: &GenSettings, flow: &FlowSettings, ax0: i32, ay0: i32, aw: i32, ah: i32) -> Generated {
     let (w, h) = (aw * REGION, ah * REGION);
     let (ox, oy) = (ax0 * REGION, ay0 * REGION);
     let s = set.seed;
@@ -137,9 +323,57 @@ pub fn generate(atlas: &Atlas, set: &GenSettings, ax0: i32, ay0: i32, aw: i32, a
         rock_ids.get(atlas.rock[atlas.idx(rx, ry)] as usize).copied().unwrap_or(set.bed)
     };
 
+    // 1b. Lakes and the water network of an eroded atlas. `lake_at[i]` is the
+    // surface level (m above sea) of the lake a cell belongs to, `lake_top[i]`
+    // the same only where the ground is below it, i.e. where there is water.
+    let net = atlas.relief.as_ref().map(|rel| (rel, hydro::flow(rel, &flow.hydro)));
+    let mut lake_at = vec![0i32; n];
+    let mut lake_top = vec![0i32; n];
+    if let Some((rel, fl)) = &net {
+        let cm = rel.cell_m();
+        let relief_cell = |x: i32, y: i32| -> usize {
+            let rx = (((ox + x) as f32 + 0.5) / cm).floor() as i32;
+            let ry = (((oy + y) as f32 + 0.5) / cm).floor() as i32;
+            rel.idx(rx.clamp(0, rel.w - 1), ry.clamp(0, rel.h - 1))
+        };
+        for y in 0..h {
+            for x in 0..w {
+                if let Some(level) = fl.lake[relief_cell(x, y)] {
+                    lake_at[(y * w + x) as usize] = (level.round() as i32).max(0);
+                }
+            }
+        }
+        // A basin is flat-filled to its level. Low ground just outside it is
+        // raised to the level, a one-cell shore, so the lake cannot leak out
+        // between the coarse relief cells.
+        for y in 0..h {
+            for x in 0..w {
+                let i = (y * w + x) as usize;
+                let level = lake_at[i];
+                if level <= 0 {
+                    continue;
+                }
+                if height[i] < level {
+                    lake_top[i] = level;
+                }
+                for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
+                    let (nx, ny) = (x + dx, y + dy);
+                    if nx >= 0 && ny >= 0 && nx < w && ny < h {
+                        let j = (ny * w + nx) as usize;
+                        if lake_at[j] == 0 && height[j] < level {
+                            height[j] = level;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // 2. Rivers: carve beds that only go downhill along each path.
     // `bed[i]` is the river bed's level (metres above sea) where a river runs.
     let mut bed: Vec<Option<i32>> = vec![None; n];
+    // Levels of water in a bed: 1 for a drawn river, from the discharge otherwise.
+    let mut depth = vec![1i32; n];
     let mut sources: Vec<(i32, i32, i32, f32)> = Vec::new();
     let mut river_ends: Vec<(i32, i32, i32, f32)> = Vec::new();
     for (ri, r) in atlas.rivers.iter().enumerate() {
@@ -214,6 +448,28 @@ pub fn generate(atlas: &Atlas, set: &GenSettings, ax0: i32, ay0: i32, aw: i32, a
         }
     }
 
+    // 2b. Rivers from the discharge of the land, merged with the drawn ones
+    // (where both run, the deeper bed and the lower water surface win).
+    let mut channels = Channels { cells: Vec::new(), springs: Vec::new(), drains: Vec::new() };
+    if let Some((rel, fl)) = &net {
+        channels = carve_channels(rel, fl, flow, &height, &lake_at, w, h, ox, oy);
+        for i in 0..n {
+            if let Some((b2, s2)) = channels.cells[i] {
+                match bed[i] {
+                    None => {
+                        bed[i] = Some(b2);
+                        depth[i] = s2 - b2;
+                    }
+                    Some(b1) => {
+                        let nb = b1.min(b2);
+                        depth[i] = (b1 + depth[i]).min(s2) - nb;
+                        bed[i] = Some(nb);
+                    }
+                }
+            }
+        }
+    }
+
     // 3. Levels: fit everything between z = 1 and the headroom.
     let lowest = height.iter().copied().chain(bed.iter().flatten().copied()).min().unwrap_or(0).min(-1);
     let highest = height.iter().copied().max().unwrap_or(0).max(1);
@@ -235,7 +491,7 @@ pub fn generate(atlas: &Atlas, set: &GenSettings, ax0: i32, ay0: i32, aw: i32, a
             let floor_z = sea_z + g;
             let rmat = rock_mat(x, y);
             let steep = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dy)| (col_h(x + dx, y + dy) - g).abs() >= 3);
-            let under_water = g < 0 || bed[i].is_some();
+            let under_water = g < 0 || bed[i].is_some() || lake_top[i] > 0;
             let soil = if steep || def.surface.is_none() { 0 } else { def.soil_depth };
             for z in 0..floor_z.min(d) {
                 let m = if z >= floor_z - soil { def.subsoil } else { rmat };
@@ -257,7 +513,13 @@ pub fn generate(atlas: &Atlas, set: &GenSettings, ax0: i32, ay0: i32, aw: i32, a
                     world.set_fluid(Pos::new(x, y, z), set.water, FULL);
                 }
             } else if bed[i].is_some() {
-                world.set_fluid(Pos::new(x, y, floor_z), set.water, FULL);
+                for z in floor_z..(floor_z + depth[i]).min(d) {
+                    world.set_fluid(Pos::new(x, y, z), set.water, FULL);
+                }
+            } else if lake_top[i] > 0 {
+                for z in floor_z..(sea_z + lake_top[i]).min(d) {
+                    world.set_fluid(Pos::new(x, y, z), set.water, FULL);
+                }
             } else if def.puddles > 0.0
                 && fbm2(s ^ 0xFAD, (ox + x) as f32 / 9.0, (oy + y) as f32 / 9.0, 3) > 1.0 - def.puddles
                 && [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().all(|&(dx, dy)| col_h(x + dx, y + dy) >= g)
@@ -273,7 +535,7 @@ pub fn generate(atlas: &Atlas, set: &GenSettings, ax0: i32, ay0: i32, aw: i32, a
         for x in 1..w - 1 {
             let i = (y * w + x) as usize;
             let g = col_h(x, y);
-            if bed[i].is_some() || g < 0 {
+            if bed[i].is_some() || g < 0 || lake_top[i] > 0 {
                 continue;
             }
             if [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dy)| col_h(x + dx, y + dy) == g + 1) {
@@ -352,6 +614,19 @@ pub fn generate(atlas: &Atlas, set: &GenSettings, ax0: i32, ay0: i32, aw: i32, a
                     out_sources.push(Source { pos: Pos::new(qx, qy, z + 1), mat: set.water, rate: -24 });
                 }
             }
+        }
+    }
+    // Springs and drains of the water network, from its discharge.
+    for &(i, rate) in &channels.springs {
+        let (x, y) = (i as i32 % w, i as i32 / w);
+        if let Some(b) = bed[i] {
+            out_sources.push(Source { pos: Pos::new(x, y, sea_z + b + depth[i] - 1), mat: set.water, rate });
+        }
+    }
+    for &(i, rate) in &channels.drains {
+        let (x, y) = (i as i32 % w, i as i32 / w);
+        if let Some(b) = bed[i] {
+            out_sources.push(Source { pos: Pos::new(x, y, sea_z + b + depth[i]), mat: set.water, rate });
         }
     }
     // The sea along the edge: kept full below sea level, overflow drained.

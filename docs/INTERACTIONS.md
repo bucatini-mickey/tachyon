@@ -177,14 +177,16 @@ Test files are in `tests/`. Sim files are in `src/sim/`.
 | Trees and marsh puddles per biome | tested-pass | worldgen.rs | interactions2.rs `forest_gets_trees_and_marsh_gets_shallow_puddles_and_nothing_else_does` |
 | Ramps join every step | tested-pass | worldgen.rs | interactions2.rs `ramps_join_every_one_level_step_on_dry_land` |
 | Blueprints stamp structures | tested-pass | make/blueprint.rs | worldbuild.rs `blueprint_round_trip_and_stamp` |
-| Generated terrain is stable under physics (no spurious flooding, collapse, fire) | missing | | no settle-and-compare test |
+| Generated terrain is stable under physics (no spurious flooding, collapse, fire) | tested-pass | worldgen.rs | settle.rs: sample island and a whole eroded island, 600 ticks, under 1% of the liquid outside channels, lakes and sea |
+| A piece (window) of an eroded atlas is stable under physics | tested-fail | worldgen.rs `carve_channels` | settle.rs `a_piece_of_the_eroded_island_is_stable_too` (ignored): 1.45% escapes where a low dead-end channel lies against a higher lake |
+| Eroded atlas: river width, depth, lakes, springs and drains come from discharge | impl-untested | worldgen.rs, hydro.rs `flow` | only the settle test exercises it; an atlas without relief is unchanged (worldbuild.rs golden fingerprints) |
 | Caves, ore veins, aquifers, lava layer | missing | worldgen.rs | |
 | Temperature by altitude and biome | missing | worldgen.rs, heat.rs | |
 | Soil moisture / water table | missing | | |
 
 ## Notes for later tasks
 
-- No row is tested-fail (tach-002 added tests/interactions.rs on 31 Oct, tests/interactions2.rs on 15 Nov and tests/interactions3.rs on 22 Nov, 40 tests in all). Biggest untested clusters: light (all of it), gas decay and rise, phase changes other than water-lava, weather generators, worldgen detail.
+- One row is tested-fail (a piece of an eroded atlas, tach-022, 27 Nov). tach-002 added tests/interactions.rs on 31 Oct, tests/interactions2.rs on 15 Nov and tests/interactions3.rs on 22 Nov, 40 tests in all. Biggest untested clusters: light (all of it), gas decay and rise, phase changes other than water-lava, weather generators, worldgen detail.
 - Cheapest high-value tests to write first: ice melt and water freeze, gas conservation, smoke rises and is sealed by a ceiling, blast ignites wood, burning floor under rain, sky light through a doorway.
 - Still impl-untested: blows, screams at bad wounds, falls, deaths, walls giving way and doors opening making sounds (needs a creature scene). Partly tested, next to cover: per-cell gas opacity, puddle merging in rain, a bolt (not a blast) through glass, wind pushing vessels in vessel.rs, deep water avoided (not just costed) in pathing.
 - Biggest missing behaviours: immiscible liquids (oil), flammable gas, plant growth, condensation, lightning, porous ground.

@@ -830,3 +830,71 @@ pub fn erode(atlas: &Atlas, set: &ErodeSettings) -> Eroded {
     out.relief = Some(rel);
     Eroded { atlas: out, before, after, budget }
 }
+
+// ---- discharge on a relief (step R-c) --------------------------------------
+//
+// `route` works on the coarse atlas; erosion works on the 8 m relief. World
+// generation needs the same answers on the relief: where water goes, how much
+// of it, and where it stands still. `flow` gives them. It is derived from the
+// relief each time (one priority flood, a few tens of milliseconds on a big
+// map), so there is no second copy of the height data to fall out of step.
+
+/// Water on a relief: for each relief cell, where it drains, how much passes
+/// through it, and whether it lies under a lake.
+#[derive(Clone, Debug)]
+pub struct ReliefFlow {
+    /// Relief size in cells, and relief cells per atlas cell edge.
+    pub w: i32,
+    pub h: i32,
+    pub scale: i32,
+    /// Index of the cell this one drains into (itself for the sea and the map edge).
+    pub receiver: Vec<usize>,
+    /// Water passing through each cell, m^3/s: catchment area x rainfall.
+    pub discharge: Vec<f32>,
+    /// Surface level, in metres above sea, of the lake a cell lies under.
+    /// Every cell of one lake has the same level.
+    pub lake: Vec<Option<f32>>,
+}
+
+/// Route the water over a relief. `set.rainfall` is m^3/s per atlas cell
+/// (`REGION` x `REGION` metres), as everywhere else in this module.
+pub fn flow(r: &Relief, set: &HydroSettings) -> ReliefFlow {
+    let fixed = outlets(r);
+    let z: Vec<f64> = r.height.iter().map(|&v| (v as f64).max(0.0)).collect();
+    let rt = route_relief(&z, &fixed, r.w, r.h, r.cell_m() as f64);
+    let per_m2 = set.rainfall as f64 / (super::atlas::REGION as f64).powi(2);
+    let discharge: Vec<f32> = rt.area.iter().map(|&a| (a * per_m2) as f32).collect();
+    // Lakes: cells the flood raised by more than `LAKE_MIN_DEPTH`. Neighbouring
+    // lake cells are one lake; its level is the highest filled height in it.
+    let n = z.len();
+    let is_lake: Vec<bool> = (0..n).map(|i| !fixed[i] && rt.hf[i] - z[i] > LAKE_MIN_DEPTH).collect();
+    let mut lake: Vec<Option<f32>> = vec![None; n];
+    let mut seen = vec![false; n];
+    for start in 0..n {
+        if !is_lake[start] || seen[start] {
+            continue;
+        }
+        let (mut members, mut todo, mut level) = (Vec::new(), VecDeque::from([start]), f64::MIN);
+        seen[start] = true;
+        while let Some(i) = todo.pop_front() {
+            members.push(i);
+            level = level.max(rt.hf[i]);
+            let (x, y) = (i as i32 % r.w, i as i32 / r.w);
+            for d in 0..8 {
+                let (nx, ny) = (x + DX[d], y + DY[d]);
+                if nx < 0 || ny < 0 || nx >= r.w || ny >= r.h {
+                    continue;
+                }
+                let j = (ny * r.w + nx) as usize;
+                if is_lake[j] && !seen[j] {
+                    seen[j] = true;
+                    todo.push_back(j);
+                }
+            }
+        }
+        for i in members {
+            lake[i] = Some(level as f32);
+        }
+    }
+    ReliefFlow { w: r.w, h: r.h, scale: r.scale, receiver: rt.rec, discharge, lake }
+}
