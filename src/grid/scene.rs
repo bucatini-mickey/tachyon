@@ -103,6 +103,7 @@ impl Scene {
         let t0 = Instant::now();
         self.noise.update(&self.world, wx.hypot(wy) / self.clock.secs_per_tick as f32);
         self.noise_us = t0.elapsed().as_micros() as u64;
+        let t0 = Instant::now();
         crate::sim::flames::step(&self.world, &mut self.things, &mut self.sim.rng, self.clock.secs_per_tick as f32);
         for v in &mut self.vessels {
             v.step(&mut self.world, &mut self.things);
@@ -138,7 +139,10 @@ impl Scene {
             }
             *ttl > 0
         });
+        self.sim.stats.things_us = t0.elapsed().as_micros() as u64;
+        let t0 = Instant::now();
         self.life.step(&mut self.world, &mut self.things, &self.clock);
+        self.sim.stats.life_us = t0.elapsed().as_micros() as u64;
         let t0 = Instant::now();
         self.gather_sounds();
         self.listen();

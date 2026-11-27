@@ -161,6 +161,12 @@ Each block: **Exists** (file, function), **Sound** (conservation, stability, cos
   (M; test: a table beside a burning wall catches, burns, leaves ash, and lights the floor if flammable). X3 fuel
   moisture per cell derived from rain and liquid (S after F2). X4 embers: a burning exposed cell under wind has a chance to
   light a flammable cell 2-5 cells downwind (S; test: in a gale, fire jumps a 2-cell gap downwind, never upwind).
+- **Measured 27 Nov 2026** (X1 done; `--bench 600`, 160x100x12, 14 creatures, Rosemary, two runs; ms a tick):
+  quiet 4.14 total = fluid 1.86, gas 0.08, heat 2.08, sky 0, life 0.04, things 0.003, sound 0.08;
+  fire 10.4-10.5 total = fluid 1.56, gas 0.17, heat 2.04, sky 0.34, life 6.15-6.29, things 0.003, sound 0.12.
+  Reading: the missing time in a fire is `Life::step`, which goes from the cheapest system to the dearest (about 160x);
+  the parts now add up to the total. Which part of `Life` it is (pathing away from flames is the guess) is not yet
+  measured. Nothing was optimised.
 
 ### 4.5 Light
 - **Exists:** `sim/light.rs` `compute_sky` (whole world, on terrain change), `LightMap::compute` (coloured flood over

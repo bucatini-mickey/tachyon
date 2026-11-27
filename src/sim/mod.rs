@@ -81,6 +81,12 @@ pub struct SimStats {
     /// `World::gas_lost` as of the last tick: gas destroyed for want of room
     /// when two gases met, in total since the world was made.
     pub gas_lost: u64,
+    /// Time creatures took in the last `Scene::tick`, microseconds. Filled
+    /// by the scene, not by `Sim::step`, and not part of `tick_us`.
+    pub life_us: u64,
+    /// Time things took in the same tick: carried flames, vessels,
+    /// projectiles and short-lived effects. Filled by the scene.
+    pub things_us: u64,
 }
 
 /// Raindrops per column per tick in a downpour (`World::rain` = 1).

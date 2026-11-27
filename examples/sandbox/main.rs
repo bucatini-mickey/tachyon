@@ -973,7 +973,7 @@ fn main() -> io::Result<()> {
         let t = Instant::now();
         let mut worst = 0u64;
         let mut awake = 0usize;
-        let mut parts = [0u64; 4];
+        let mut parts = [0u64; 6];
         let (mut sound_us, mut noise_us, mut sounds) = (0u64, 0u64, 0usize);
         for _ in 0..n {
             game.tick();
@@ -983,7 +983,8 @@ fn main() -> io::Result<()> {
             let s = &game.scene.sim.stats;
             worst = worst.max(s.tick_us);
             awake += s.awake_chunks;
-            for (p, us) in parts.iter_mut().zip([s.fluid_us, s.gas_us, s.heat_us, s.sky_us]) {
+            let times = [s.fluid_us, s.gas_us, s.heat_us, s.sky_us, s.life_us, s.things_us];
+            for (p, us) in parts.iter_mut().zip(times) {
                 *p += us;
             }
         }
@@ -998,11 +999,13 @@ fn main() -> io::Result<()> {
         );
         let ms = |us: u64| us as f64 / 1000.0 / n as f64;
         println!(
-            "  per tick: fluid {:.3} ms, gas {:.3} ms, heat {:.3} ms, sky {:.3} ms",
+            "  per tick: fluid {:.3} ms, gas {:.3} ms, heat {:.3} ms, sky {:.3} ms, life {:.3} ms, things {:.3} ms",
             ms(parts[0]),
             ms(parts[1]),
             ms(parts[2]),
-            ms(parts[3])
+            ms(parts[3]),
+            ms(parts[4]),
+            ms(parts[5])
         );
         let alive = game.scene.life.creatures.iter().filter(|c| c.alive).count();
         println!(
