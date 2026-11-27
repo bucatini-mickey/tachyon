@@ -78,6 +78,9 @@ pub struct SimStats {
     pub gas_us: u64,
     pub heat_us: u64,
     pub sky_us: u64,
+    /// `World::gas_lost` as of the last tick: gas destroyed for want of room
+    /// when two gases met, in total since the world was made.
+    pub gas_lost: u64,
 }
 
 /// Raindrops per column per tick in a downpour (`World::rain` = 1).
@@ -205,6 +208,7 @@ impl Sim {
         self.stats.heat_us = t.elapsed().as_micros() as u64;
 
         world.wake.finish();
+        self.stats.gas_lost = world.gas_lost;
 
         let t = Instant::now();
         // Throttled: a big fire can change terrain every tick.

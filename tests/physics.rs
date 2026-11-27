@@ -290,3 +290,51 @@ fn hot_spot_in_a_keen_conductor_never_overshoots() {
     }
     assert!(world.temp[world.idx(mid.x, mid.y, mid.z)] < 100.0, "the heat should have spread");
 }
+
+#[test]
+fn displaced_gas_is_pushed_aside_not_destroyed() {
+    // Both orders: the newcomer bigger (the old gas moves out) and smaller
+    // (the newcomer cannot get in and settles next door).
+    for (first, second) in [(100u8, 150u8), (150, 100)] {
+        let mut world = flat(9, 9, 4);
+        let (smoke, steam) = (world.mats.id("smoke"), world.mats.id("steam"));
+        let p = Pos::new(4, 4, 1);
+        world.add_gas(p, smoke, first);
+        world.add_gas(p, steam, second);
+        let total = |w: &World, g: MatId| -> u64 {
+            w.gas.iter().zip(&w.gas_mat).filter(|(_, &m)| m == g).map(|(&a, _)| a as u64).sum()
+        };
+        let sum = total(&world, smoke) + total(&world, steam);
+        let want = first as f64 + second as f64;
+        assert!((sum as f64 - want).abs() <= want * 0.01, "{first} then {second}: {sum} of {want} left");
+        assert_eq!(total(&world, smoke), first as u64);
+        assert_eq!(total(&world, steam), second as u64);
+        assert_eq!(world.gas_lost, 0);
+        // The loser went upward, and nothing went into the granite below.
+        let loser = if first < second { smoke } else { steam };
+        let up = world.idx(4, 4, 2);
+        assert_eq!((world.gas_mat[up], world.gas[up]), (loser, 100));
+        assert_eq!(world.gas[world.idx(4, 4, 0)], 0);
+    }
+}
+
+#[test]
+fn a_sealed_cell_loses_the_smaller_gas_and_counts_it() {
+    let mut world = flat(5, 5, 4);
+    let granite = world.mats.id("granite");
+    let (smoke, steam) = (world.mats.id("smoke"), world.mats.id("steam"));
+    for (x, y, z) in [(1, 2, 1), (3, 2, 1), (2, 1, 1), (2, 3, 1), (2, 2, 2)] {
+        world.set_tile(Pos::new(x, y, z), Tile::Wall, granite);
+    }
+    let p = Pos::new(2, 2, 1);
+    world.add_gas(p, smoke, 100);
+    world.add_gas(p, steam, 180);
+    let i = world.idx(2, 2, 1);
+    assert_eq!((world.gas_mat[i], world.gas[i]), (steam, 180));
+    assert_eq!(world.gas_lost, 100);
+    world.add_gas(p, smoke, 30);
+    assert_eq!(world.gas_lost, 130);
+    let mut sim = Sim::new(2);
+    sim.step(&mut world, 0);
+    assert_eq!(sim.stats.gas_lost, 130);
+}

@@ -194,6 +194,9 @@ pub struct World {
     /// out, or broken by a blast), for the sound of it. `Scene::tick` empties
     /// it; without a scene it stops filling at [`CRUMBLED_MAX`].
     pub crumbled: Vec<Pos>,
+    /// Gas (in units of 1/255 of a cell) destroyed so far because a puff of a
+    /// different gas pushed it out and no neighbour had room. Only counts up.
+    pub gas_lost: u64,
 }
 
 /// Most entries `World::crumbled` keeps before anyone empties it.
@@ -230,6 +233,7 @@ impl World {
             fires_started: 0,
             last_fire_start: None,
             crumbled: Vec::new(),
+            gas_lost: 0,
         }
     }
 
@@ -427,8 +431,10 @@ impl World {
         (self.flow_x[i] / depth, self.flow_y[i] / depth)
     }
 
-    /// Release gas into a cell. A different gas already there is displaced
-    /// only by a larger amount.
+    /// Release gas into a cell. A cell holds one gas: when two meet, the
+    /// larger amount takes the cell and the smaller is pushed into the open
+    /// cells around it (see `push_gas`). Adding more of the same gas still
+    /// stops at 255.
     pub fn add_gas_idx(&mut self, i: usize, mat: MatId, amount: u8) {
         if self.tile[i].is_wall() || amount == 0 {
             return;
@@ -437,10 +443,53 @@ impl World {
             self.gas[i] = self.gas[i].saturating_add(amount);
             self.gas_mat[i] = mat;
         } else if amount > self.gas[i] {
+            let (old_mat, old) = (self.gas_mat[i], self.gas[i]);
             self.gas[i] = amount;
             self.gas_mat[i] = mat;
+            self.push_gas(i, old_mat, old);
+        } else {
+            self.push_gas(i, mat, amount);
         }
         self.touch(i);
+    }
+
+    /// Find room next to cell `i` for gas that has no place in it: upward
+    /// first, then the face neighbours with the least gas (ties go west, east,
+    /// north, south, down). Only open cells that are empty or hold the same
+    /// gas take any; walls and floors stop it. What fits nowhere is destroyed
+    /// and counted in `gas_lost`.
+    fn push_gas(&mut self, i: usize, mat: MatId, mut amount: u8) {
+        let (p, layer, w) = (self.pos(i), self.layer(), self.w as usize);
+        // `bool::then` gives `Some(value)` when true and `None` when false,
+        // like `value if cond else None` in Python.
+        let up = (p.z < self.d - 1 && !self.tile[i + layer].seals_below()).then(|| i + layer);
+        let mut rest = [
+            (p.x > 0).then(|| i - 1),
+            (p.x < self.w - 1).then(|| i + 1),
+            (p.y > 0).then(|| i - w),
+            (p.y < self.h - 1).then(|| i + w),
+            (p.z > 0 && !self.tile[i].seals_below()).then(|| i - layer),
+        ];
+        // A stable sort, so equal amounts keep the order above (determinism).
+        rest.sort_by_key(|n| n.map_or(u8::MAX, |n| self.gas[n]));
+        // `flatten` skips the `None`s.
+        for n in std::iter::once(up).chain(rest).flatten() {
+            if self.tile[n].is_wall() || (self.gas[n] > 0 && self.gas_mat[n] != mat) {
+                continue;
+            }
+            let take = amount.min(u8::MAX - self.gas[n]);
+            if take == 0 {
+                continue;
+            }
+            self.gas[n] += take;
+            self.gas_mat[n] = mat;
+            self.touch(n);
+            amount -= take;
+            if amount == 0 {
+                return;
+            }
+        }
+        self.gas_lost += amount as u64;
     }
 
     pub fn add_gas(&mut self, p: Pos, mat: MatId, amount: u8) {
