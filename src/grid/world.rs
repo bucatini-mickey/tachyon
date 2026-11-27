@@ -183,6 +183,9 @@ pub struct World {
     pub rain: f32,
     /// Terrain changed: sky exposure needs recomputing.
     pub sky_dirty: bool,
+    /// `sky` has been computed at least once. Until then it is all zeros and
+    /// means nothing (a world no `Sim` has stepped).
+    pub sky_ready: bool,
     pub wake: Wake,
     /// New fires so far: cells that caught with no burning neighbour (a
     /// spark, a blast, a hot coal), not a fire spreading. Only ever counts up;
@@ -229,6 +232,7 @@ impl World {
             wind: (0.0, 0.0),
             rain: 0.0,
             sky_dirty: true,
+            sky_ready: false,
             wake: Wake::new(w, h, d),
             fires_started: 0,
             last_fire_start: None,

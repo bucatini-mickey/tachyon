@@ -31,6 +31,7 @@ use super::{Life, LifeEvent};
 use crate::clock::Clock;
 use crate::geom::{Pos, DIRS8};
 use crate::movement::{self, Step};
+use crate::sim::light;
 use crate::sound::{Heard, Sound, SoundKind};
 use crate::things::{ThingId, Things};
 use crate::world::World;
@@ -79,6 +80,20 @@ pub fn sees(world: &World, things: &Things, a: Pos, b: Pos) -> bool {
         }
     }
     true
+}
+
+/// Does `viewer` notice a creature or a happening at `at`? It needs a line of
+/// sight, and either to be right beside it or the spot to be lit enough for
+/// its species. `daylight` is `Clock::daylight().brightness()`.
+pub fn notices(life: &Life, world: &World, things: &Things, daylight: f32, viewer: ThingId, at: Pos) -> bool {
+    let (Some(c), Some(t)) = (life.get(viewer), things.get(viewer)) else { return false };
+    let from = t.pos();
+    c.caps.sight > 0.0 && sees(world, things, from, at) && visible(world, things, daylight, life.species_of(c).min_light, from, at)
+}
+
+/// The light half of noticing.
+fn visible(world: &World, things: &Things, daylight: f32, need: f32, from: Pos, at: Pos) -> bool {
+    (from.dist2d(at) <= 1 && (from.z - at.z).abs() <= 1) || light::lit_to(world, things, daylight, at, need)
 }
 
 /// How dangerous a creature is in a fight: size, its best blow, and how fit it is.
@@ -216,7 +231,7 @@ pub(super) fn act(life: &mut Life, i: usize, world: &mut World, things: &mut Thi
         return;
     }
 
-    let seen = look_around(life, i, world, things, pos);
+    let seen = look_around(life, i, world, things, pos, clock.daylight().brightness());
     // Keep track of where the ones we resent are.
     for s in &seen {
         if let Some(g) = life.creatures[i].mind.grudges.iter_mut().find(|g| g.who == s.id) {
@@ -308,17 +323,19 @@ fn set_goal(life: &mut Life, i: usize, g: Goal, force: bool) {
     }
 }
 
-fn look_around(life: &Life, i: usize, world: &World, things: &Things, pos: Pos) -> Vec<Seen> {
+fn look_around(life: &Life, i: usize, world: &World, things: &Things, pos: Pos, daylight: f32) -> Vec<Seen> {
     let mut out = Vec::new();
     if life.creatures[i].caps.sight <= 0.0 {
         return out;
     }
+    let need = life.species_of(&life.creatures[i]).min_light;
     // This level and the ones just above and below.
     for dz in -1..=1 {
         for (id, t) in things.near(pos.offset(0, 0, dz), SIGHT) {
             let Some(&j) = life.index.get(&id) else { continue };
             let p = t.pos();
-            if j != i && life.creatures[j].alive && sees(world, things, pos, p) {
+            // The line of sight first: it is cheaper than looking for lamps.
+            if j != i && life.creatures[j].alive && sees(world, things, pos, p) && visible(world, things, daylight, need, pos, p) {
                 out.push(Seen { idx: j, id, pos: p, dist: p.dist2d(pos) });
             }
         }

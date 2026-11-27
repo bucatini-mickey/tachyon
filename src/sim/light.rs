@@ -90,6 +90,89 @@ pub fn compute_sky(w: &mut World, queue: &mut VecDeque<u32>) {
         }
     }
     w.sky_dirty = false;
+    w.sky_ready = true;
+}
+
+/// How far a lamp or fire is looked for: the brightest reaches this far.
+const REACH: i32 = 255 / FALLOFF as i32;
+
+/// Light on one cell, 0 (pitch dark) to 1, for creatures' eyes: daylight
+/// through `World::sky` (`daylight` is `Clock::daylight().brightness()`), plus
+/// every lit thing, fire and glowing liquid on the same level that no wall
+/// hides, fading with distance as in [`LightMap`]. A cheap stand-in for a
+/// `LightMap`: straight lines only (no bending round corners), nothing from
+/// other levels.
+pub fn light_level(world: &World, things: &Things, daylight: f32, p: Pos) -> f32 {
+    gather_level(world, things, daylight, p, 1.0)
+}
+
+/// Is the light on `p` at least `need`? The same sum as [`light_level`], but
+/// it stops looking as soon as there is enough (by day, at once).
+pub fn lit_to(world: &World, things: &Things, daylight: f32, p: Pos, need: f32) -> bool {
+    gather_level(world, things, daylight, p, need) >= need
+}
+
+fn gather_level(world: &World, things: &Things, daylight: f32, p: Pos, enough: f32) -> f32 {
+    let Some(here) = world.index(p) else { return 0.0 };
+    let sky = if world.sky_ready { world.sky[here] as f32 / SKY_MAX as f32 } else { 1.0 };
+    let mut total = sky * daylight;
+    if total >= enough {
+        return total.min(1.0);
+    }
+    // What a source of brightness `b` at `from` adds here.
+    let from_source = |from: Pos, b: u8| -> f32 {
+        let (dx, dy) = ((from.x - p.x).abs(), (from.y - p.y).abs());
+        let lost = FALLOFF as i32 * (dx.max(dy) - dx.min(dy)) + FALLOFF_DIAG as i32 * dx.min(dy);
+        let left = b as i32 - lost;
+        if left <= 0 || !clear_line(world, from, p) {
+            return 0.0;
+        }
+        left as f32 / 255.0
+    };
+    let brightest = |c: Rgb| c.0.max(c.1).max(c.2);
+    for (_, t) in things.near(p, REACH) {
+        let Some(c) = things.kind_of(t).light else { continue };
+        if things.shines(t) {
+            total += from_source(t.pos(), brightest(c));
+            if total >= enough {
+                return total.min(1.0);
+            }
+        }
+    }
+    let (x0, x1) = ((p.x - REACH).max(0), (p.x + REACH + 1).min(world.w));
+    for y in (p.y - REACH).max(0)..(p.y + REACH + 1).min(world.h) {
+        let row = world.idx(0, y, p.z);
+        for x in x0..x1 {
+            let i = row + x as usize;
+            let b = if world.fire[i] > 0 {
+                255
+            } else if world.fluid[i] > 0 {
+                match world.mats.get(world.fluid_mat[i]).glow {
+                    Some(g) => brightest(g.scale(0.55 + 0.45 * world.fluid[i] as f32 / 64.0)),
+                    None => continue,
+                }
+            } else {
+                continue;
+            };
+            total += from_source(Pos::new(x, y, p.z), b);
+            if total >= enough {
+                return total.min(1.0);
+            }
+        }
+    }
+    total.min(1.0)
+}
+
+/// No light-stopping wall strictly between two cells of one level. (The ends
+/// do not count: a burning wall lights what is in front of it.)
+fn clear_line(world: &World, a: Pos, b: Pos) -> bool {
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let n = dx.abs().max(dy.abs());
+    (1..n).all(|s| {
+        let x = a.x + (dx * s + if dx >= 0 { n / 2 } else { -(n / 2) }) / n;
+        let y = a.y + (dy * s + if dy >= 0 { n / 2 } else { -(n / 2) }) / n;
+        world.index(Pos::new(x, y, a.z)).is_some_and(|i| !world.blocks_light_idx(i))
+    })
 }
 
 /// A point of light.

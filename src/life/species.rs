@@ -92,7 +92,16 @@ pub struct Species {
     /// (lower is keener): human `sound::HUMAN_HEARING` (-10), dog
     /// `sound::DOG_HEARING` (-20). Also sets how easily it is woken.
     pub hearing: f32,
+    /// Least light (0..1, see `sim::light::light_level`) in which it notices
+    /// another creature that is not right beside it: [`HUMAN_MIN_LIGHT`], a
+    /// dog [`DOG_MIN_LIGHT`], cats and rats [`NIGHT_EYES_MIN_LIGHT`].
+    pub min_light: f32,
 }
+
+/// Enough to see by an open night sky (about 0.12), not in an unlit room.
+pub const HUMAN_MIN_LIGHT: f32 = 0.10;
+pub const DOG_MIN_LIGHT: f32 = 0.04;
+pub const NIGHT_EYES_MIN_LIGHT: f32 = 0.01;
 
 pub const RED_BLOOD: Rgb = Rgb(150, 18, 22);
 
@@ -113,6 +122,7 @@ fn base(name: &str, plan: BodyPlan, mass: f32) -> Species {
         nocturnal: false,
         swims: true,
         hearing: HUMAN_HEARING,
+        min_light: HUMAN_MIN_LIGHT,
     }
 }
 
@@ -133,6 +143,7 @@ pub fn dog() -> Species {
     s.speed = 1.8;
     s.prey = vec!["rat".into()];
     s.hearing = DOG_HEARING;
+    s.min_light = DOG_MIN_LIGHT;
     s
 }
 
@@ -152,6 +163,7 @@ pub fn cat() -> Species {
     s.nocturnal = true;
     s.swims = false;
     s.hearing = -18.0; // cats hear nearly as well as dogs
+    s.min_light = NIGHT_EYES_MIN_LIGHT;
     s
 }
 
@@ -165,6 +177,7 @@ pub fn rat() -> Species {
     s.wary_of = vec!["cat".into(), "dog".into(), "human".into()];
     s.nocturnal = true;
     s.hearing = -15.0;
+    s.min_light = NIGHT_EYES_MIN_LIGHT;
     s
 }
 

@@ -91,6 +91,8 @@ Test files are in `tests/`. Sim files are in `src/sim/`.
 | Walls hide what is behind them | tested-pass (sea-scale) | sight | sight.rs `an_island_hides_what_is_behind_it` |
 | Unlit or submerged flame gives no light | tested-pass | light.rs + flames.rs | interactions.rs `a_submerged_flame_goes_dark_and_gives_no_light`, dynamic light test (unlit) |
 | Flicker | tested-pass | light.rs `flicker` | interactions2.rs `fire_light_flickers_in_steps_within_bounds` |
+| Creatures need light to notice each other beyond arm's reach; the threshold is per species | tested-pass | light.rs `light_level`, ai.rs `notices`, species.rs `min_light` | darkness.rs `a_man_in_an_unlit_cellar_is_noticed_only_with_a_lamp_or_close_by`, `a_cat_notices_a_rat_that_a_man_does_not`, `a_hungry_cat_hunts_only_the_rat_it_can_make_out` |
+| Lamps and fires light a spot for creature eyes, walls shade it | tested-pass | light.rs `light_level` (straight lines, same level; closed doors do not shade it) | darkness.rs `a_wall_keeps_lamplight_off`, `firelight_shows_what_is_near_it` |
 | Water dims light with depth | missing | | |
 | Smoke dims light | missing | | smoke blocks sight, not light |
 

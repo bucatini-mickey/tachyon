@@ -75,6 +75,14 @@ pub struct Daylight {
     pub sun: f32,
 }
 
+impl Daylight {
+    /// How bright it is out in the open, as the eye weighs the three colours:
+    /// about 0.12 on a clear night, near 1 at noon.
+    pub fn brightness(&self) -> f32 {
+        0.3 * self.light[0] + 0.59 * self.light[1] + 0.11 * self.light[2]
+    }
+}
+
 impl Clock {
     pub fn new(secs_per_tick: f64, start_hour: f64) -> Clock {
         Clock { tick: 0, secs_per_tick, start_secs: start_hour * 3600.0, day_secs: 86400.0 }
