@@ -65,7 +65,8 @@ fn crowd(seed: u64) -> Vec<String> {
     let kind = s.things.add_kind(ThingKind::new("beast", 'b', Rgb::WHITE, Layer::Creature));
     let sp: Vec<_> = [species::human(), species::dog(), species::cat(), species::rat()].into_iter().map(|sp| s.life.add_species(sp)).collect();
     let mut rng = Rng::new(seed);
-    for n in 0..60 {
+    // More than the creature count up to which they are simply scanned (64).
+    for n in 0..90 {
         let id = s.things.spawn(kind, Pos::new(rng.range(0, 48), rng.range(0, 48), 1));
         s.life.add(id, sp[n % 4], Control::Ai, (n % 3) as u16).needs.hunger = rng.f32();
     }

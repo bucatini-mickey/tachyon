@@ -44,6 +44,8 @@ pub const SIGHT: i32 = 12;
 const URGENT_EVERY: u64 = 6;
 /// Ticks between full reconsiderations.
 const PLAN_EVERY: u64 = 60;
+/// Up to this many creatures, `look_around` simply checks each of them.
+const SCAN_UP_TO: usize = 64;
 /// How far creatures look for food and water.
 const FORAGE: usize = 3000;
 
@@ -329,14 +331,29 @@ fn look_around(life: &Life, i: usize, world: &World, things: &Things, pos: Pos, 
         return out;
     }
     let need = life.species_of(&life.creatures[i]).min_light;
-    // This level and the ones just above and below.
-    for dz in -1..=1 {
-        for (id, t) in things.near(pos.offset(0, 0, dz), SIGHT) {
-            let Some(&j) = life.index.get(&id) else { continue };
-            let p = t.pos();
-            // The line of sight first: it is cheaper than looking for lamps.
-            if j != i && life.creatures[j].alive && sees(world, things, pos, p) && visible(world, things, daylight, need, pos, p) {
-                out.push(Seen { idx: j, id, pos: p, dist: p.dist2d(pos) });
+    // A closure: a local function that may use the variables around it, like a
+    // nested `def` in Python. `mut` because it adds to `out`.
+    let mut consider = |j: usize, id: ThingId, p: Pos| {
+        // The line of sight before the light: it is cheaper than looking for lamps.
+        if j != i && life.creatures[j].alive && p.dist2d(pos) <= SIGHT && (p.z - pos.z).abs() <= 1 && sees(world, things, pos, p) && visible(world, things, daylight, need, pos, p) {
+            out.push(Seen { idx: j, id, pos: p, dist: p.dist2d(pos) });
+        }
+    };
+    if life.creatures.len() <= SCAN_UP_TO {
+        // Few creatures: going through them all beats searching the squares
+        // round about, which also hold every item and piece of furniture.
+        for (j, o) in life.creatures.iter().enumerate() {
+            if let Some(t) = things.get(o.thing) {
+                consider(j, o.thing, t.pos());
+            }
+        }
+    } else {
+        // This level and the ones just above and below.
+        for dz in -1..=1 {
+            for (id, t) in things.near(pos.offset(0, 0, dz), SIGHT) {
+                if let Some(&j) = life.index.get(&id) {
+                    consider(j, id, t.pos());
+                }
             }
         }
     }
