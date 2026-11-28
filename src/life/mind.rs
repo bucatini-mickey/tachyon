@@ -5,6 +5,7 @@
 //! first (fight or flee), then whichever need is most pressing (thirst,
 //! hunger, sleep), then its routine for this hour of the day, then idling.
 
+use super::stimulus::Witnessed;
 use crate::geom::Pos;
 use crate::things::ThingId;
 
@@ -93,6 +94,10 @@ pub enum Goal {
     Escape,
     /// Go a few steps toward a noise (a scream, a blast) to see what it was.
     Look(Pos),
+    /// Walk over to something it saw happen and stay a while.
+    Investigate(Pos),
+    /// Get away from a spot until this tick.
+    Retreat { from: Pos, until: u64 },
 }
 
 #[derive(Clone, Debug)]
@@ -125,6 +130,8 @@ pub struct Mind {
     /// Where it last heard something alarming (a scream, a blast) seem to
     /// come from: it turned to face that way.
     pub heard: Option<Pos>,
+    /// The happenings it has already seen.
+    pub witnessed: Witnessed,
 }
 
 impl Mind {
@@ -147,6 +154,7 @@ impl Mind {
             no_food_until: 0,
             no_water_until: 0,
             heard: None,
+            witnessed: Witnessed::default(),
         }
     }
 

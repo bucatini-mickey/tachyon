@@ -27,6 +27,7 @@
 
 use super::mind::{Control, Goal, Task};
 use super::path;
+use super::stimulus::{self, Response, StimKind};
 use super::{Life, LifeEvent};
 use crate::clock::Clock;
 use crate::geom::{Pos, DIRS8};
@@ -129,6 +130,12 @@ pub const LOOK_STEPS: i32 = 4;
 /// may go back to sleep.
 const LISTEN_SECS: f64 = 20.0;
 
+/// Game seconds spent standing over what it came to see, watching from where
+/// it stands, and getting away.
+const LINGER_SECS: f64 = 20.0;
+const WATCH_SECS: f64 = 10.0;
+const RETREAT_SECS: f64 = 20.0;
+
 /// What creature `i`, at `pos`, does about the sounds it heard this tick
 /// (`heard`, from `sound::hear` over `sounds`). Its own noises are ignored.
 #[allow(clippy::too_many_arguments)]
@@ -176,7 +183,7 @@ pub fn react(life: &mut Life, i: usize, world: &World, things: &Things, sounds: 
     let Some(a) = alarm else { return };
     let m = &mut life.creatures[i].mind;
     m.heard = Some(toward(a));
-    if matches!(m.goal, Goal::Flee(_) | Goal::Escape | Goal::Attack(_)) {
+    if matches!(m.goal, Goal::Flee(_) | Goal::Escape | Goal::Attack(_) | Goal::Investigate(_) | Goal::Retreat { .. }) {
         return;
     }
     // A few cells along the way it came from, as far as one can stand.
@@ -243,7 +250,7 @@ pub(super) fn act(life: &mut Life, i: usize, world: &mut World, things: &mut Thi
 
     let m = &life.creatures[i].mind;
     let replan = m.alarmed || tick >= m.next_think;
-    let full = tick >= m.next_plan;
+    let mut full = tick >= m.next_plan;
     if replan {
         life.creatures[i].mind.next_think = tick + URGENT_EVERY;
         life.creatures[i].mind.alarmed = false;
@@ -256,6 +263,10 @@ pub(super) fn act(life: &mut Life, i: usize, world: &mut World, things: &mut Thi
             }
             None => {}
         }
+        // With no danger of its own, it has attention for what goes on round it.
+        if !matches!(life.creatures[i].mind.goal, Goal::Flee(_) | Goal::Escape | Goal::Attack(_)) && witness(life, i, world, things, pos, clock) {
+            full = false;
+        }
     }
     if full {
         life.creatures[i].mind.next_plan = tick + PLAN_EVERY;
@@ -263,14 +274,14 @@ pub(super) fn act(life: &mut Life, i: usize, world: &mut World, things: &mut Thi
         set_goal(life, i, g, false);
     }
 
-    let mut progress = pursue(life, i, world, things, pos, tick);
+    let mut progress = pursue(life, i, world, things, pos, tick, clock.secs_per_tick);
     if progress != Progress::Continue {
         let g = plan(life, i, world, things, pos, &seen, tick, hour);
         set_goal(life, i, g, true);
         // Start on the new goal now unless it is just to stand about.
         if !matches!(life.creatures[i].mind.goal, Goal::Idle(_)) {
             let pos = things.get(me).map(|t| t.pos()).unwrap_or(pos);
-            progress = pursue(life, i, world, things, pos, tick);
+            progress = pursue(life, i, world, things, pos, tick, clock.secs_per_tick);
         }
     }
 
@@ -281,7 +292,7 @@ pub(super) fn act(life: &mut Life, i: usize, world: &mut World, things: &mut Thi
     // length leaves the real walking speed the same.
     let c = &life.creatures[i];
     let pace = match c.mind.goal {
-        Goal::Attack(_) | Goal::Flee(_) | Goal::Escape => 2.0,
+        Goal::Attack(_) | Goal::Flee(_) | Goal::Escape | Goal::Retreat { .. } => 2.0,
         _ => 1.0,
     };
     let speed = (life.species_of(c).speed * pace * c.caps.moving.max(0.15)).max(0.01) as f64;
@@ -297,7 +308,7 @@ pub(super) fn act(life: &mut Life, i: usize, world: &mut World, things: &mut Thi
     while progress == Progress::Continue && due < now + tps && extra < MAX_STEPS_PER_TICK {
         let before = things.get(me).map(|t| t.pos());
         let at = before.unwrap_or(pos);
-        progress = pursue(life, i, world, things, at, tick);
+        progress = pursue(life, i, world, things, at, tick, clock.secs_per_tick);
         // Only walking repeats; standing still (an attack, a meal) acts once a tick.
         if things.get(me).map(|t| t.pos()) == before {
             break;
@@ -565,7 +576,7 @@ fn grazable(life: &Life, world: &World, p: Pos) -> bool {
 }
 
 /// Take one step of the current goal.
-fn pursue(life: &mut Life, i: usize, world: &mut World, things: &mut Things, pos: Pos, tick: u64) -> Progress {
+fn pursue(life: &mut Life, i: usize, world: &mut World, things: &mut Things, pos: Pos, tick: u64, tps: f64) -> Progress {
     let me = life.creatures[i].thing;
     let goal = life.creatures[i].mind.goal.clone();
     match goal {
@@ -586,6 +597,30 @@ fn pursue(life: &mut Life, i: usize, world: &mut World, things: &mut Things, pos
             }
             p => p,
         },
+        Goal::Investigate(at) => match walk_to(life, i, world, things, pos, at, 1) {
+            // There: stay a while before getting on with the day.
+            Progress::Done => {
+                let until = tick + ticks(LINGER_SECS, tps);
+                let m = &mut life.creatures[i].mind;
+                m.goal = Goal::Idle(until);
+                m.next_plan = until;
+                Progress::Continue
+            }
+            p => p,
+        },
+        Goal::Retreat { from, until } => {
+            if tick >= until || from.dist2d(pos) > SIGHT {
+                return Progress::Done;
+            }
+            match step_away(world, things, pos, from) {
+                Some((dx, dy)) => {
+                    movement::step(world, things, me, dx, dy);
+                    Progress::Continue
+                }
+                // Nowhere further to go: wait it out.
+                None => Progress::Continue,
+            }
+        }
         Goal::Eat(food) => {
             let Some(fp) = things.get(food).map(|t| t.pos()) else { return Progress::Done };
             if fp.z == pos.z && fp.dist2d(pos) <= 1 {
@@ -671,18 +706,12 @@ fn pursue(life: &mut Life, i: usize, world: &mut World, things: &mut Things, pos
             if fp.dist2d(pos) > SIGHT || fp.z != pos.z {
                 return Progress::Done;
             }
-            let d2 = |p: Pos| (p.x - fp.x).pow(2) + (p.y - fp.y).pow(2);
-            let best = DIRS8
-                .iter()
-                .filter_map(|&(dx, dy)| movement::destination(world, things, pos, dx, dy).map(|q| (dx, dy, q)))
-                .filter(|&(_, _, q)| !things.blocks_move(q))
-                .max_by_key(|&(_, _, q)| d2(q));
-            match best {
-                Some((dx, dy, q)) if d2(q) > d2(pos) => {
+            match step_away(world, things, pos, fp) {
+                Some((dx, dy)) => {
                     movement::step(world, things, me, dx, dy);
                     Progress::Continue
                 }
-                _ => {
+                None => {
                     // Cornered: turn and fight.
                     let c = &mut life.creatures[i];
                     c.mind.resent(from, 0.5, fp);
@@ -716,6 +745,90 @@ fn pursue(life: &mut Life, i: usize, world: &mut World, things: &mut Things, pos
 
 /// One step along a route to within `near` of `to`, planning one if needed.
 #[allow(clippy::too_many_arguments)]
+/// The step from `pos` that ends furthest from `from`, if any gets further.
+fn step_away(world: &World, things: &Things, pos: Pos, from: Pos) -> Option<(i32, i32)> {
+    let d2 = |p: Pos| (p.x - from.x).pow(2) + (p.y - from.y).pow(2);
+    DIRS8
+        .iter()
+        .filter_map(|&(dx, dy)| movement::destination(world, things, pos, dx, dy).map(|q| (dx, dy, q)))
+        .filter(|&(_, _, q)| !things.blocks_move(q))
+        .max_by_key(|&(_, _, q)| d2(q))
+        .filter(|&(_, _, q)| d2(q) > d2(pos))
+        .map(|(dx, dy, _)| (dx, dy))
+}
+
+/// Whole ticks covering `secs` of game time (at least one).
+fn ticks(secs: f64, secs_per_tick: f64) -> u64 {
+    (secs / secs_per_tick).ceil().max(1.0) as u64
+}
+
+/// Look round for happenings creature `i` can see and has not seen before, and
+/// start on the most urgent answer the reaction table gives. True if it set a
+/// new goal. Its own doings, and the misfortunes of creatures under a quarter
+/// of its size (a man pays a dead rat no heed), pass it by.
+fn witness(life: &mut Life, i: usize, world: &World, things: &Things, pos: Pos, clock: &Clock) -> bool {
+    if !life.stimuli.any() || life.creatures[i].caps.sight <= 0.0 {
+        return false;
+    }
+    let c = &life.creatures[i];
+    let sp = life.species_of(c);
+    let (me, faction, courage) = (c.thing, c.mind.faction, c.temperament.courage);
+    let daylight = clock.daylight().brightness();
+    let mut seen: Vec<u32> = Vec::new();
+    // The answer chosen so far: what, to which kind of happening, where.
+    let mut best: Option<(Response, StimKind, Pos, u32)> = None;
+    for s in life.stimuli.near(pos, StimKind::Fire.range()) {
+        if c.mind.witnessed.knows(s.id) || s.by == Some(me) || s.to == Some(me) {
+            continue;
+        }
+        let in_reach = s.at.dist2d(pos) <= s.kind.range() && (s.at.z - pos.z).abs() <= 1;
+        if !in_reach || !sees(world, things, pos, s.at) || !visible(world, things, daylight, sp.min_light, pos, s.at) {
+            continue;
+        }
+        seen.push(s.id);
+        let mut own = false;
+        if let Some(to) = s.to {
+            let Some(o) = life.get(to) else { continue };
+            if life.species_of(o).mass < sp.mass * 0.25 {
+                continue;
+            }
+            own = o.mind.faction == faction;
+        }
+        let how = stimulus::respond(&life.reactions, s.kind, own, courage);
+        // The more urgent answer wins; between equals, the newer happening.
+        if how != Response::Ignore && best.map_or(true, |(b, _, _, id)| (how, s.id) > (b, id)) {
+            best = Some((how, s.kind, s.at, s.id));
+        }
+    }
+    let tick = clock.tick;
+    let m = &mut life.creatures[i].mind;
+    for id in seen {
+        m.witnessed.remember(id);
+    }
+    let Some((how, kind, at, _)) = best else { return false };
+    // Don't drop a stronger answer already under way for a weaker one.
+    let busy = match m.goal {
+        Goal::Retreat { .. } => Response::Flee,
+        Goal::Investigate(_) => Response::Investigate,
+        _ => Response::Ignore,
+    };
+    if how < busy || (how == Response::Investigate && m.goal == Goal::Investigate(at)) {
+        return false;
+    }
+    let goal = match how {
+        Response::Flee => Goal::Retreat { from: at, until: tick + ticks(RETREAT_SECS, clock.secs_per_tick) },
+        Response::Investigate => Goal::Investigate(at),
+        Response::Look | Response::Ignore => Goal::Idle(tick + ticks(WATCH_SECS, clock.secs_per_tick)),
+    };
+    m.goal = goal;
+    m.heard = Some(at); // turn to face it
+    m.path.clear();
+    m.stuck = 0;
+    m.next_plan = tick + PLAN_EVERY;
+    life.events.push(LifeEvent::Reacts { who: me, to: kind, how });
+    true
+}
+
 fn walk_to(life: &mut Life, i: usize, world: &mut World, things: &mut Things, pos: Pos, to: Pos, near: i32) -> Progress {
     if pos.z == to.z && pos.dist2d(to) <= near {
         return Progress::Done;

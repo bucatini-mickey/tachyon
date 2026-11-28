@@ -21,6 +21,7 @@ pub mod needs;
 pub mod path;
 pub mod skills;
 pub mod species;
+pub mod stimulus;
 
 use crate::clock::Clock;
 use crate::color::Rgb;
@@ -36,6 +37,7 @@ use body::{Body, Capacities, Cause, DamageKind, Does, Height, Injury, Tissue, Wo
 use mind::{Control, Goal, Mind};
 use needs::{Needs, Surroundings};
 use species::{Attack, Species, Temperament};
+use stimulus::{Response, Rule, StimKind, Stimuli};
 use std::collections::HashMap;
 
 pub type SpeciesId = u16;
@@ -143,6 +145,8 @@ pub enum LifeEvent {
     Drank(ThingId),
     FellAsleep(ThingId),
     Woke(ThingId),
+    /// Saw something happen and is doing something about it (see `stimulus`).
+    Reacts { who: ThingId, to: StimKind, how: Response },
 }
 
 impl LifeEvent {
@@ -154,7 +158,8 @@ impl LifeEvent {
             | LifeEvent::Fell { who, .. }
             | LifeEvent::Burned { who, .. }
             | LifeEvent::Died { who, .. }
-            | LifeEvent::Ate { who, .. } => vec![*who],
+            | LifeEvent::Ate { who, .. }
+            | LifeEvent::Reacts { who, .. } => vec![*who],
             LifeEvent::Collapsed(w) | LifeEvent::CameTo(w) | LifeEvent::Drowning(w) | LifeEvent::Drank(w) | LifeEvent::FellAsleep(w) | LifeEvent::Woke(w) => vec![*w],
         }
     }
@@ -192,6 +197,12 @@ pub struct Life {
     /// Noises creatures made (blows landing, screams at bad wounds, falls,
     /// bodies dropping), collected into `Scene::sounds` each tick.
     pub sounds: Vec<Sound>,
+    /// Recent happenings creatures may see and answer.
+    pub stimuli: Stimuli,
+    /// How they answer them; a game may replace the table.
+    pub reactions: Vec<Rule>,
+    /// `World::fires_started` as of the last step.
+    fires_seen: u64,
     /// Liquids creatures drink.
     pub drinkable: Vec<MatId>,
     /// Floors grazing animals eat.
@@ -215,6 +226,9 @@ impl Life {
             stains: Stains::default(),
             events: Vec::new(),
             sounds: Vec::new(),
+            stimuli: Stimuli::default(),
+            reactions: stimulus::default_reactions(),
+            fires_seen: 0,
             drinkable: Vec::new(),
             grazing: Vec::new(),
             rng: Rng::new(seed ^ 0x11FE),
@@ -295,6 +309,13 @@ impl Life {
             None => clock.secs_per_tick as f32,
         };
         self.last_secs = Some(now);
+        self.stimuli.now = now;
+        if world.fires_started > self.fires_seen {
+            self.fires_seen = world.fires_started;
+            if let Some(at) = world.last_fire_start {
+                self.stimuli.add(StimKind::Fire, at, None, None);
+            }
+        }
         // Forget creatures whose things are gone (eaten corpses).
         let before = self.creatures.len();
         self.creatures.retain(|c| things.get(c.thing).is_some());
@@ -314,7 +335,7 @@ impl Life {
     fn physiology(&mut self, i: usize, world: &mut World, things: &mut Things, dt: f32, day: f32) {
         // Borrow the fields separately so a creature and its species can be
         // used at the same time.
-        let Life { species, creatures, stains, events, sounds, rng, .. } = self;
+        let Life { species, creatures, stains, events, sounds, rng, stimuli, .. } = self;
         let c = &mut creatures[i];
         if !c.alive {
             return;
@@ -434,6 +455,7 @@ impl Life {
             c.mind.asleep = false;
             c.mind.path.clear();
             events.push(LifeEvent::Collapsed(id));
+            stimuli.add(StimKind::Collapsed, pos, None, Some(id));
         } else if c.out && caps.conscious > 0.3 {
             c.out = false;
             events.push(LifeEvent::CameTo(id));
@@ -446,6 +468,7 @@ impl Life {
                 make_sound(sounds, pos, sound::thud_db(sp.mass), SoundKind::Impact, id);
             }
             Self::kill(c, sp, things, events, cause);
+            stimuli.add(StimKind::Died, pos, None, Some(id));
         }
     }
 
@@ -508,7 +531,7 @@ impl Life {
         let t_pos = things.get(target)?.pos();
         let (a_caps, a_mass) = (self.creatures[ai].caps, self.species_of(&self.creatures[ai]).mass);
 
-        let Life { species, creatures, events, sounds, rng, .. } = self;
+        let Life { species, creatures, events, sounds, rng, stimuli, .. } = self;
         let t = &mut creatures[ti];
         let sp = &species[t.species as usize];
         let down = t.out || t.mind.asleep;
@@ -547,6 +570,7 @@ impl Life {
             }
         }
         events.push(LifeEvent::Struck { attacker, target, attack, injury: injury.clone() });
+        stimuli.add(StimKind::Struck, t_pos, Some(attacker), Some(target));
 
         // Friends close by come to help.
         for (j, other) in creatures.iter_mut().enumerate() {
@@ -749,6 +773,8 @@ impl Life {
             Goal::Flee(t) => format!("fleeing from {}", self.name(things, *t)),
             Goal::Escape => "escaping the fire".into(),
             Goal::Look(_) => "going to see what the noise was".into(),
+            Goal::Investigate(_) => "going to see what happened".into(),
+            Goal::Retreat { .. } => "backing away".into(),
         }
     }
 
@@ -821,6 +847,22 @@ impl Life {
             LifeEvent::Drank(w) => format!("{} {}.", n(*w), v(*w, "drinks", "drink")),
             LifeEvent::FellAsleep(w) => format!("{} {} asleep.", n(*w), v(*w, "falls", "fall")),
             LifeEvent::Woke(w) => format!("{} {} up.", n(*w), v(*w, "wakes", "wake")),
+            LifeEvent::Reacts { who, to, how } => {
+                // What caught its eye, and what it does about it.
+                let sight = match to {
+                    StimKind::Struck => "the fight",
+                    StimKind::Died => "the body",
+                    StimKind::Collapsed => "someone fall",
+                    StimKind::Fire => "the fire",
+                };
+                let does = match how {
+                    Response::Look => v(*who, "stops to watch", "stop to watch"),
+                    Response::Investigate => v(*who, "goes to see about", "go to see about"),
+                    Response::Flee => v(*who, "backs away from", "back away from"),
+                    Response::Ignore => v(*who, "ignores", "ignore"),
+                };
+                format!("{} {does} {sight}.", n(*who))
+            }
         };
         capitalise(&s)
     }
