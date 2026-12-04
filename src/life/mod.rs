@@ -21,6 +21,7 @@ pub mod needs;
 pub mod path;
 pub mod skills;
 pub mod species;
+pub mod task;
 pub mod stimulus;
 
 use crate::clock::Clock;
