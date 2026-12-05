@@ -11,11 +11,16 @@
 //! rain soaks and chills them, and their blood stains the floor. Then each
 //! creature with a mind decides what to do (see [`ai`]).
 //!
+//! A creature can also be at a [`job::Job`], work that takes time: the game
+//! starts one with [`Life::start_job`], `ai::act` works it every tick, and it
+//! ends in a [`LifeEvent::JobDone`] or [`LifeEvent::JobInterrupted`].
+//!
 //! Everything that happens is pushed to [`Life::events`]; [`Life::narrate`]
 //! turns an event into a sentence, and the game decides which ones to show.
 
 pub mod ai;
 pub mod body;
+pub mod job;
 pub mod mind;
 pub mod needs;
 pub mod path;
@@ -35,6 +40,7 @@ use crate::sound::{self, level, Sound, SoundKind};
 use crate::things::{ThingId, Things};
 use crate::world::{World, FULL};
 use body::{Body, Capacities, Cause, DamageKind, Does, Height, Injury, Tissue, WoundKind};
+use job::{Job, Why};
 use mind::{Control, Goal, Mind};
 use needs::{Needs, Surroundings};
 use species::{Attack, Species, Temperament};
@@ -148,6 +154,18 @@ pub enum LifeEvent {
     Woke(ThingId),
     /// Saw something happen and is doing something about it (see `stimulus`).
     Reacts { who: ThingId, to: StimKind, how: Response },
+    /// A job ran its course (`job.progress` is 1). The engine applies no
+    /// effect: the game does what the job was for.
+    ///
+    /// (The job is boxed in both job events: a `Job` is big, and every event
+    /// in `Life::events` takes the room of the biggest kind. Its fields read
+    /// straight through the box.)
+    JobDone { who: ThingId, job: Box<Job> },
+    /// A job was broken off. `job` is the job as it is left: its `progress`
+    /// is what the spec's `on_break` rule keeps (0 if all is lost), and it can
+    /// be started again as it is (`Life::start_job` takes it, cloned). The
+    /// same is remembered in `Mind::unfinished`.
+    JobInterrupted { who: ThingId, job: Box<Job>, why: Why },
 }
 
 impl LifeEvent {
@@ -160,7 +178,9 @@ impl LifeEvent {
             | LifeEvent::Burned { who, .. }
             | LifeEvent::Died { who, .. }
             | LifeEvent::Ate { who, .. }
-            | LifeEvent::Reacts { who, .. } => vec![*who],
+            | LifeEvent::Reacts { who, .. }
+            | LifeEvent::JobDone { who, .. }
+            | LifeEvent::JobInterrupted { who, .. } => vec![*who],
             LifeEvent::Collapsed(w) | LifeEvent::CameTo(w) | LifeEvent::Drowning(w) | LifeEvent::Drank(w) | LifeEvent::FellAsleep(w) | LifeEvent::Woke(w) => vec![*w],
         }
     }
@@ -480,6 +500,9 @@ impl Life {
         c.mind.asleep = false;
         c.mind.path.clear();
         c.mind.goal = Goal::Idle(u64::MAX);
+        // The work ends with the worker, and nothing is left to pick up.
+        job::interrupt(c, events, Why::Died);
+        c.mind.unfinished = None;
         if let (Some(k), Some(t)) = (sp.corpse, things.get_mut(c.thing)) {
             t.kind = k;
             t.color = None;
@@ -763,6 +786,9 @@ impl Life {
 
     /// What a creature is up to, in a few words.
     pub fn doing(&self, things: &Things, c: &Creature) -> String {
+        if let Some(j) = &c.mind.job {
+            return format!("{} ({:.0}% done)", j.spec.name, j.progress * 100.0);
+        }
         match &c.mind.goal {
             Goal::Idle(_) => "idling".into(),
             Goal::Go(_) => "walking".into(),
@@ -863,6 +889,10 @@ impl Life {
                     Response::Ignore => v(*who, "ignores", "ignore"),
                 };
                 format!("{} {does} {sight}.", n(*who))
+            }
+            LifeEvent::JobDone { who, job } => format!("{} {} the job: {}.", n(*who), v(*who, "finishes", "finish"), job.spec.name),
+            LifeEvent::JobInterrupted { who, job, why } => {
+                format!("{} {} the job: {} ({}).", n(*who), v(*who, "breaks off", "break off"), job.spec.name, why.describe())
             }
         };
         capitalise(&s)

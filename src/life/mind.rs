@@ -4,7 +4,10 @@
 //! A creature's behaviour is chosen fresh every so often (see `ai`): danger
 //! first (fight or flee), then whichever need is most pressing (thirst,
 //! hunger, sleep), then its routine for this hour of the day, then idling.
+//! A creature may also be at a [`Job`]: work that takes time, which it stands
+//! and does until it is done or something breaks it off (see `job`).
 
+use super::job::Job;
 use super::stimulus::Witnessed;
 use crate::geom::Pos;
 use crate::things::ThingId;
@@ -132,6 +135,18 @@ pub struct Mind {
     pub heard: Option<Pos>,
     /// The happenings it has already seen.
     pub witnessed: Witnessed,
+    /// The work it is at, if any. While it is `Some` an AI creature stands
+    /// and works instead of following its goal; `ai::act` runs it every tick
+    /// (see `job::run`). Start one with `Life::start_job`.
+    ///
+    /// `Box<Job>` puts the job on the heap, so a creature with none carries
+    /// one pointer instead of a whole `Job` (200 bytes; thousands of
+    /// creatures add up). Fields read straight through it: `job.progress`.
+    pub job: Option<Box<Job>>,
+    /// The last job it broke off with some progress left (what the spec's
+    /// `on_break` rule keeps). Starting the same work again (same spec name,
+    /// same target) picks it up from here. Nothing restarts it by itself yet.
+    pub unfinished: Option<Box<Job>>,
 }
 
 impl Mind {
@@ -155,6 +170,8 @@ impl Mind {
             no_water_until: 0,
             heard: None,
             witnessed: Witnessed::default(),
+            job: None,
+            unfinished: None,
         }
     }
 

@@ -18,6 +18,12 @@
 //! goal if the new choice is the same kind of thing, so it doesn't keep
 //! changing its mind about where to wander.
 //!
+//! Work comes first of all: a creature with a `Mind::job` has it worked every
+//! tick (`job::run`, called at the top of `act`, player's creature included)
+//! and, being at work, stands still: it is not planned for and does not walk,
+//! though it still looks out for danger every few ticks, and any goal other
+//! than standing about (fight, flight, a noise to look into) breaks the job off.
+//!
 //! Hearing ([`react`], run by the scene after each tick for every creature
 //! with a mind): a loud enough noise wakes a sleeper (a dog sooner than a
 //! person; the footsteps of its own faction don't), and a scream or a blast
@@ -25,6 +31,7 @@
 //! steps toward it to look. This is a small stand-in for the stimuli of
 //! NPC_MINDS step 3.
 
+use super::job;
 use super::mind::{Control, Goal, Task};
 use super::path;
 use super::stimulus::{self, Response, StimKind};
@@ -209,9 +216,16 @@ pub fn react(life: &mut Life, i: usize, world: &World, things: &Things, sounds: 
 
 pub(super) fn act(life: &mut Life, i: usize, world: &mut World, things: &mut Things, clock: &Clock, hour: f32) {
     let tick = clock.tick;
+    if !life.creatures[i].alive {
+        return;
+    }
+    // Work goes on every tick, whoever is in charge of the creature and
+    // however far apart its own turns are; this may also break it off (struck,
+    // a need too pressing ...). `&mut World` coerces to the `&World` it takes.
+    job::run(life, i, world, things, clock);
     {
         let c = &life.creatures[i];
-        if !c.alive || c.out || c.mind.control != Control::Ai {
+        if c.out || c.mind.control != Control::Ai {
             return;
         }
     }
@@ -267,6 +281,14 @@ pub(super) fn act(life: &mut Life, i: usize, world: &mut World, things: &mut Thi
         if !matches!(life.creatures[i].mind.goal, Goal::Flee(_) | Goal::Escape | Goal::Attack(_)) && witness(life, i, world, things, pos, clock) {
             full = false;
         }
+    }
+    // At work it stays where it is. Anything but standing about (danger, a
+    // noise to look into) breaks the job off right here; otherwise there is
+    // nothing to plan or walk to, and it looks about again next tick.
+    job::check_goal(life, i);
+    if life.creatures[i].mind.job.is_some() {
+        life.creatures[i].mind.next_act = tick + 1;
+        return;
     }
     if full {
         life.creatures[i].mind.next_plan = tick + PLAN_EVERY;

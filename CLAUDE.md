@@ -25,7 +25,7 @@ src/
             movement vessel scene                walking/stairs/swimming; rafts; Scene = everything ticked together
   sim/      fluid gas heat light flames          cellular automata over awake chunks (+ liquid pressure)
             weather projectile sound             gusting wind and rain; things in flight, explode(); what is heard
-  life/     body needs mind ai path species skills task  creatures: tissue-layer bodies, needs, routines, A*, task time
+  life/     body needs mind ai path species skills task job  creatures: tissue-layer bodies, needs, routines, A*, task time, jobs
   sea/      field craft ballistics sight         the sea as fields (tachyon::sea::Sea); ships posed on it; shot; long sight
                                                  (+ sight::Field and ground_bands for first-person views)
   make/     atlas blueprint worldgen lang        authored world map + structures (text formats); generated names

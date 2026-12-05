@@ -14,9 +14,10 @@
 //!
 //! It is pure: it reads no world and changes nothing. The player's "chop
 //! wood" and a woodcutter's are the same call, an estimate shown before
-//! starting is the same call again, and it is easy to test. Nothing calls it
-//! yet; the job runner (step 6) will. Physique and strength join with the
-//! Attributes step, after this one.
+//! starting is the same call again, and it is easy to test. The job runner
+//! (`job.rs`, step 6) calls it again every game minute while the work goes
+//! on, so tiredness, a wound or dusk change the finish time. Physique and
+//! strength join with the Attributes step, after this one.
 
 use super::body::{Capacities, Does};
 use super::needs::NeedRates;
@@ -77,11 +78,16 @@ pub struct TaskSpec {
     pub load: Option<Load>,
     /// Whether more hands help, and how.
     pub team: Team,
+    /// What happens to the work done so far if the job is broken off (struck,
+    /// too hungry to go on, called off): kept, lost, or partly lost. Read by
+    /// the job runner, not by [`duration`].
+    pub on_break: OnBreak,
 }
 
 impl TaskSpec {
     /// A task with the defaults: no skill, spread 1, anyone may try, no
-    /// particular body part, effort 0.5, no load, done alone.
+    /// particular body part, effort 0.5, no load, done alone, progress kept
+    /// if broken off.
     pub fn new(name: &str, base: Span) -> TaskSpec {
         TaskSpec {
             name: name.into(),
@@ -93,6 +99,40 @@ impl TaskSpec {
             effort: 0.5,
             load: None,
             team: Team::Solo,
+            on_break: OnBreak::Keep,
+        }
+    }
+}
+
+/// What breaking a job off does to the work done so far (section 5.2 of the
+/// design note). Every [`TaskSpec`] says which.
+///
+/// Like `Team`, this is an enum whose variants may carry data: `Rewind` holds
+/// the share that is lost. Python enums cannot do that; here a value is
+/// exactly one variant and `match` makes you handle each.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum OnBreak {
+    /// What was done stays done: building, mending, eating a meal. The
+    /// creature remembers it (`Mind::unfinished`) and, starting the same work
+    /// again, carries on from there.
+    #[default]
+    Keep,
+    /// All of it is lost: frying (spoiled), a delicate pour. Starting again
+    /// starts at nothing.
+    Lose,
+    /// This share (0..1) of what was done is lost, the rest stays: dough that
+    /// must be worked again from partway back, a dye bath that must be
+    /// reheated. `Rewind(1.0)` is `Lose`, `Rewind(0.0)` is `Keep`.
+    Rewind(f32),
+}
+
+impl OnBreak {
+    /// The progress (0..1) that is left after a break at `progress`.
+    pub fn kept(self, progress: f64) -> f64 {
+        match self {
+            OnBreak::Keep => progress,
+            OnBreak::Lose => 0.0,
+            OnBreak::Rewind(lost) => progress * (1.0 - f64::from(unit(lost))),
         }
     }
 }
@@ -210,16 +250,16 @@ impl Readings {
     /// Bare conditions on this game's clock: daylight, 20 C, firm ground, an
     /// ordinary tool, the reference load, working alone.
     pub fn new(clock: &Clock) -> Readings {
-        Readings {
-            tick: clock.span_of_secs(clock.secs_per_tick),
-            light: 1.0,
-            temp: 20.0,
-            footing: 1.0,
-            tool: 1.0,
-            mass: None,
-            hands: 1,
-            station: None,
-        }
+        Readings { tick: clock.span_of_secs(clock.secs_per_tick), ..Readings::default() }
+    }
+}
+
+/// The same bare conditions with no clock to ask: the tick is zero, so no
+/// floor is put under a duration. A [`Job`](super::job::Job) starts from this
+/// and gets the real tick when it runs.
+impl Default for Readings {
+    fn default() -> Readings {
+        Readings { tick: Span::default(), light: 1.0, temp: 20.0, footing: 1.0, tool: 1.0, mass: None, hands: 1, station: None }
     }
 }
 
