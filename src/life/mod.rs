@@ -20,6 +20,7 @@
 
 pub mod ai;
 pub mod body;
+pub mod chore;
 pub mod job;
 pub mod mind;
 pub mod needs;
@@ -202,6 +203,8 @@ fn make_sound(sounds: &mut Vec<Sound>, at: Pos, db: f32, kind: SoundKind, who: T
     }
 }
 
+/// Thirst a good draught takes off.
+const DRAUGHT: f32 = 0.35;
 /// ml in one unit of liquid (a 64th of a cubic metre).
 const ML_PER_UNIT: f32 = 1_000_000.0 / FULL as f32;
 /// Fall damage per level beyond the first, roughly.
@@ -657,8 +660,21 @@ impl Life {
         }
     }
 
-    /// Eat a food thing in reach. Returns true if it did.
+    /// Eat a food thing in reach, all of it at once. Returns true if it did.
+    /// This is the effect of a whole meal; an AI creature's meal is a job
+    /// (`chore.rs`) that takes it in bites with [`Life::eat_share`] and ends
+    /// with the last one.
     pub fn eat(&mut self, things: &mut Things, who: ThingId, food: ThingId) -> bool {
+        self.eat_share(things, who, food, 1.0, true)
+    }
+
+    /// Take `share` (0..1) of a meal: hunger falls by that share of the
+    /// food's nutrition. With `last` set this is the final bite: the food is
+    /// used up (unless it is a larder or a manger) and `Ate` is announced.
+    /// False if the food is not there, is not this creature's kind of food,
+    /// or is out of reach (so a meal broken off keeps what was eaten, and the
+    /// food stays for the rest).
+    pub fn eat_share(&mut self, things: &mut Things, who: ThingId, food: ThingId, share: f32, last: bool) -> bool {
         let (Some(c), Some(f)) = (self.get(who), things.get(food)) else { return false };
         let Some(meal) = things.kind_of(f).food else { return false };
         let diet = self.species_of(c).diet;
@@ -666,13 +682,19 @@ impl Life {
         if (meal.meat && !diet.meat) || (!meal.meat && !diet.plants) || fp.z != me.z || fp.dist2d(me) > 1 {
             return false;
         }
-        let what = if meal.stocked { format!("food from the {}", things.kind_of(f).name) } else { things.kind_of(f).name.clone() };
-        if !meal.stocked {
+        // (The name is only built for the last bite: a meal calls this every
+        // tick. `last.then(|| x)` is `Some(x)` if `last` is true and `None` if
+        // not, and the closure only runs in the first case: Python's
+        // `x if last else None`.)
+        let what = last.then(|| if meal.stocked { format!("food from the {}", things.kind_of(f).name) } else { things.kind_of(f).name.clone() });
+        if last && !meal.stocked {
             things.despawn(food);
         }
         let c = self.get_mut(who).unwrap();
-        c.needs.hunger = (c.needs.hunger - meal.nutrition).max(0.0);
-        self.events.push(LifeEvent::Ate { who, what });
+        c.needs.hunger = (c.needs.hunger - meal.nutrition * share).max(0.0);
+        if let Some(what) = what {
+            self.events.push(LifeEvent::Ate { who, what });
+        }
         true
     }
 
@@ -712,10 +734,22 @@ impl Life {
         None
     }
 
-    /// Take a drink from the liquid at `water`. Returns true if it did.
+    /// Take a drink from the liquid at `water`: a good draught (0.35 of
+    /// thirst). Returns true if it did. An AI creature's drinking is a job
+    /// (`chore.rs`) that takes it in sips with [`Life::drink_share`].
     pub fn drink(&mut self, world: &mut World, things: &Things, who: ThingId, water: Pos) -> bool {
+        self.drink_share(world, things, who, water, DRAUGHT, true)
+    }
+
+    /// Drink enough to take `thirst` (0..1) off, from the liquid at `water`;
+    /// the water is taken from the world in proportion. With `last` set it is
+    /// the final sip and `Drank` is announced. False if it could not (the
+    /// water is gone or out of reach).
+    pub fn drink_share(&mut self, world: &mut World, things: &Things, who: ThingId, water: Pos, thirst: f32, last: bool) -> bool {
         let Some(me) = things.get(who).map(|t| t.pos()) else { return false };
-        if self.water_near(world, me) != Some(water) && !(water.dist2d(me) <= 1 && (me.z - water.z == 0 || me.z - water.z == 1)) {
+        // In reach if it is right beside us, or is the water we would find.
+        let beside = water.dist2d(me) <= 1 && (me.z - water.z == 0 || me.z - water.z == 1);
+        if !beside && self.water_near(world, me) != Some(water) {
             return false;
         }
         let Some(i) = world.index(water) else { return false };
@@ -723,15 +757,28 @@ impl Life {
             return false;
         }
         let Some(c) = self.get_mut(who) else { return false };
-        c.needs.thirst = (c.needs.thirst - 0.35).max(0.0);
+        c.needs.thirst = (c.needs.thirst - thirst).max(0.0);
         let mass = self.species_of(self.get(who).unwrap()).mass;
-        self.drunk_ml += 500.0 * mass / 70.0;
+        self.drunk_ml += 500.0 * mass / 70.0 * thirst / DRAUGHT;
         while self.drunk_ml >= ML_PER_UNIT {
             world.take_fluid(water, 1);
             self.drunk_ml -= ML_PER_UNIT;
         }
-        self.events.push(LifeEvent::Drank(who));
+        if last {
+            self.events.push(LifeEvent::Drank(who));
+        }
         true
+    }
+
+    /// Lie down and drop off: asleep from now (and `FellAsleep` announced),
+    /// unless it already is.
+    pub fn fall_asleep(&mut self, who: ThingId) {
+        if let Some(c) = self.get_mut(who) {
+            if !c.mind.asleep {
+                c.mind.asleep = true;
+                self.events.push(LifeEvent::FellAsleep(who));
+            }
+        }
     }
 
     /// Lines for an inspection panel: name, state, blood and pain, what it

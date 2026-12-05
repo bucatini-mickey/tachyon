@@ -232,7 +232,9 @@ impl Sandbox {
                 q.is_some_and(|q| self.see_all || (self.view.visible(q) && q.dist2d(p) <= 20))
             });
             // Eating and sleeping are only news when it's you.
-            let quiet = matches!(e, LifeEvent::Ate { .. } | LifeEvent::Drank(_) | LifeEvent::FellAsleep(_) | LifeEvent::Woke(_) | LifeEvent::Burned { .. });
+            // (So is a meal, a drink or a lie-down broken off: `chore` is set.)
+            let quiet = matches!(e, LifeEvent::Ate { .. } | LifeEvent::Drank(_) | LifeEvent::FellAsleep(_) | LifeEvent::Woke(_) | LifeEvent::Burned { .. })
+                || matches!(e, LifeEvent::JobInterrupted { job, .. } if job.chore.is_some());
             if mine || (seen && !quiet) {
                 let line = self.scene.life.narrate(&self.scene.things, e);
                 if self.log.front() != Some(&line) {

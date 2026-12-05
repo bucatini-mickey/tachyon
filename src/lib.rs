@@ -16,7 +16,7 @@
 //!            movement vessel scene                moving through it; rafts; the whole ticked together
 //!  sim/      fluid gas heat light flames          physics over awake chunks
 //!            weather projectile sound             wind and rain; things in flight and explosions; sound
-//!  life/     body needs mind ai path species skills task job  creatures; how long work takes, and doing it
+//!  life/     body needs mind ai path species skills task job chore  creatures; how long work takes, doing it, meals and sleep
 //!  sea/      field craft ballistics sight         open water as fields; ships posed on it; shot; long sight
 //!  make/     atlas blueprint hydro worldgen lang library   authored world maps and structures; generated names; Tokamak files
 //!  draw/     frame view ui display                cell pictures of the world and its screens; how they reach the screen

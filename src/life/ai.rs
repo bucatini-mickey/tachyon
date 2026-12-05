@@ -23,6 +23,9 @@
 //! and, being at work, stands still: it is not planned for and does not walk,
 //! though it still looks out for danger every few ticks, and any goal other
 //! than standing about (fight, flight, a noise to look into) breaks the job off.
+//! Eating, drinking and going to bed are such jobs too (`chore.rs`): arriving at
+//! the food, the water or the bed starts one whose length comes from the size
+//! of the meal, the drink, the tiredness, and the effect comes as it goes.
 //!
 //! Hearing ([`react`], run by the scene after each tick for every creature
 //! with a mind): a loud enough noise wakes a sleeper (a dog sooner than a
@@ -31,7 +34,8 @@
 //! steps toward it to look. This is a small stand-in for the stimuli of
 //! NPC_MINDS step 3.
 
-use super::job;
+use super::chore::{self, Chore};
+use super::job::{self, Job, Target};
 use super::mind::{Control, Goal, Task};
 use super::path;
 use super::stimulus::{self, Response, StimKind};
@@ -50,6 +54,11 @@ use std::mem::discriminant;
 pub const SIGHT: i32 = 12;
 /// Ticks between checks for danger.
 const URGENT_EVERY: u64 = 6;
+/// Ticks between a creature at work looking up from it (to look out for
+/// danger and what goes on round it). A blow or a need too pressing is seen
+/// by `job::run` every tick, whatever this is; the rest can wait a little, and
+/// a meal or a lie-down that goes on for minutes is cheaper for it.
+const LOOK_UP_EVERY: u64 = 2 * URGENT_EVERY;
 /// Ticks between full reconsiderations.
 const PLAN_EVERY: u64 = 60;
 /// Up to this many creatures, `look_around` simply checks each of them.
@@ -284,10 +293,12 @@ pub(super) fn act(life: &mut Life, i: usize, world: &mut World, things: &mut Thi
     }
     // At work it stays where it is. Anything but standing about (danger, a
     // noise to look into) breaks the job off right here; otherwise there is
-    // nothing to plan or walk to, and it looks about again next tick.
+    // nothing to plan or walk to, and it looks out again in a few ticks (a
+    // blow, or a need too pressing, is seen by `job::run` every tick, and
+    // breaking a job off lets it think at once).
     job::check_goal(life, i);
     if life.creatures[i].mind.job.is_some() {
-        life.creatures[i].mind.next_act = tick + 1;
+        life.creatures[i].mind.next_act = tick + LOOK_UP_EVERY;
         return;
     }
     if full {
@@ -296,14 +307,14 @@ pub(super) fn act(life: &mut Life, i: usize, world: &mut World, things: &mut Thi
         set_goal(life, i, g, false);
     }
 
-    let mut progress = pursue(life, i, world, things, pos, tick, clock.secs_per_tick);
+    let mut progress = pursue(life, i, world, things, pos, clock);
     if progress != Progress::Continue {
         let g = plan(life, i, world, things, pos, &seen, tick, hour);
         set_goal(life, i, g, true);
         // Start on the new goal now unless it is just to stand about.
         if !matches!(life.creatures[i].mind.goal, Goal::Idle(_)) {
             let pos = things.get(me).map(|t| t.pos()).unwrap_or(pos);
-            progress = pursue(life, i, world, things, pos, tick, clock.secs_per_tick);
+            progress = pursue(life, i, world, things, pos, clock);
         }
     }
 
@@ -330,7 +341,7 @@ pub(super) fn act(life: &mut Life, i: usize, world: &mut World, things: &mut Thi
     while progress == Progress::Continue && due < now + tps && extra < MAX_STEPS_PER_TICK {
         let before = things.get(me).map(|t| t.pos());
         let at = before.unwrap_or(pos);
-        progress = pursue(life, i, world, things, at, tick, clock.secs_per_tick);
+        progress = pursue(life, i, world, things, at, clock);
         // Only walking repeats; standing still (an attack, a meal) acts once a tick.
         if things.get(me).map(|t| t.pos()) == before {
             break;
@@ -598,7 +609,8 @@ fn grazable(life: &Life, world: &World, p: Pos) -> bool {
 }
 
 /// Take one step of the current goal.
-fn pursue(life: &mut Life, i: usize, world: &mut World, things: &mut Things, pos: Pos, tick: u64, tps: f64) -> Progress {
+fn pursue(life: &mut Life, i: usize, world: &mut World, things: &mut Things, pos: Pos, clock: &Clock) -> Progress {
+    let (tick, tps) = (clock.tick, clock.secs_per_tick);
     let me = life.creatures[i].thing;
     let goal = life.creatures[i].mind.goal.clone();
     match goal {
@@ -646,11 +658,11 @@ fn pursue(life: &mut Life, i: usize, world: &mut World, things: &mut Things, pos
         Goal::Eat(food) => {
             let Some(fp) = things.get(food).map(|t| t.pos()) else { return Progress::Done };
             if fp.z == pos.z && fp.dist2d(pos) <= 1 {
-                if life.eat(things, me, food) {
-                    Progress::Done
-                } else {
-                    Progress::Failed
-                }
+                // There: sit down to the meal. It is a job of the length its
+                // size gives (see `chore.rs`), and the food is eaten as it goes.
+                let Some(meal) = things.kind_of(things.get(food).unwrap()).food else { return Progress::Failed };
+                let job = Job::new(chore::meal(meal.nutrition)).on(Target::Thing(food)).with_chore(Chore::Eat(food));
+                begin(life, i, job, world, things, clock)
             } else {
                 walk_to(life, i, world, things, pos, fp, 1)
             }
@@ -671,12 +683,11 @@ fn pursue(life: &mut Life, i: usize, world: &mut World, things: &mut Things, pos
         Goal::Drink { stand, water } => {
             if let Some(w) = life.water_near(world, pos) {
                 let _ = water;
-                life.drink(world, things, me, w);
-                if life.creatures[i].needs.thirst < 0.05 {
-                    Progress::Done
-                } else {
-                    Progress::Continue
-                }
+                // Drink until it is quenched: a job whose length is the
+                // amount of thirst to take off.
+                let amount = life.creatures[i].needs.thirst.clamp(0.05, 1.0);
+                let job = Job::new(chore::drink(amount)).on(Target::Cell(w)).with_chore(Chore::Drink { water: w, amount });
+                begin(life, i, job, world, things, clock)
             } else {
                 walk_to(life, i, world, things, pos, stand, 0)
             }
@@ -699,11 +710,13 @@ fn pursue(life: &mut Life, i: usize, world: &mut World, things: &mut Things, pos
                     }
                 }
             };
-            if arrived == Progress::Done {
-                let c = &mut life.creatures[i];
-                if !c.mind.asleep {
-                    c.mind.asleep = true;
-                    life.events.push(LifeEvent::FellAsleep(me));
+            if arrived == Progress::Done && !life.creatures[i].mind.asleep {
+                // Lie down; it takes a while to drop off (a job, the longer
+                // the less tired it is). If it cannot even start one, it
+                // simply falls asleep.
+                let job = Job::new(chore::drop_off(life.creatures[i].needs.fatigue)).with_chore(Chore::Sleep);
+                if begin(life, i, job, world, things, clock) == Progress::Failed {
+                    life.fall_asleep(me);
                 }
             }
             Progress::Continue
@@ -765,8 +778,23 @@ fn pursue(life: &mut Life, i: usize, world: &mut World, things: &mut Things, pos
     }
 }
 
-/// One step along a route to within `near` of `to`, planning one if needed.
-#[allow(clippy::too_many_arguments)]
+/// Start creature `i` on a chore (a meal, a drink, dropping off to sleep) and
+/// count this tick toward it at once, so one that takes no longer than a tick
+/// is over in the tick it began, as the old instant meal was. Done if it was
+/// over, Continue while it goes on, Failed if it could not begin.
+fn begin(life: &mut Life, i: usize, job: Job, world: &mut World, things: &mut Things, clock: &Clock) -> Progress {
+    let me = life.creatures[i].thing;
+    if life.start_job(me, job, world, things, clock).is_err() {
+        return Progress::Failed;
+    }
+    job::run(life, i, world, things, clock);
+    if life.creatures[i].mind.job.is_some() {
+        Progress::Continue
+    } else {
+        Progress::Done
+    }
+}
+
 /// The step from `pos` that ends furthest from `from`, if any gets further.
 fn step_away(world: &World, things: &Things, pos: Pos, from: Pos) -> Option<(i32, i32)> {
     let d2 = |p: Pos| (p.x - from.x).pow(2) + (p.y - from.y).pow(2);
@@ -851,6 +879,8 @@ fn witness(life: &mut Life, i: usize, world: &World, things: &Things, pos: Pos, 
     true
 }
 
+/// One step along a route to within `near` of `to`, planning one if needed.
+#[allow(clippy::too_many_arguments)]
 fn walk_to(life: &mut Life, i: usize, world: &mut World, things: &mut Things, pos: Pos, to: Pos, near: i32) -> Progress {
     if pos.z == to.z && pos.dist2d(to) <= near {
         return Progress::Done;

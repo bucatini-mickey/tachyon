@@ -212,8 +212,13 @@ fn hungry_and_thirsty_creatures_find_food_and_water() {
     let a = spawn(&mut s, k.person, human, Pos::new(3, 5, 1));
     let bread = s.things.spawn(k.bread, Pos::new(20, 9, 1));
     s.life.get_mut(a).unwrap().needs.hunger = 0.8;
-    for _ in 0..80 {
+    // A meal of bread (0.5) now takes a quarter of an hour, not an instant:
+    // a walk of 20 m, then about 480 ticks of eating.
+    for _ in 0..700 {
         s.tick();
+        if s.things.get(bread).is_none() {
+            break;
+        }
     }
     assert!(s.things.get(bread).is_none(), "the bread was eaten (hunger {})", s.life.get(a).unwrap().needs.hunger);
     assert!(s.life.get(a).unwrap().needs.hunger < 0.4);
@@ -224,7 +229,8 @@ fn hungry_and_thirsty_creatures_find_food_and_water() {
         s.world.set_fluid(Pos::new(x, y, 1), water, FULL);
     }
     s.life.get_mut(a).unwrap().needs.thirst = 0.9;
-    for _ in 0..80 {
+    // Likewise a long drink (0.9 of thirst, 2.6 minutes) after the walk.
+    for _ in 0..200 {
         s.tick();
     }
     let c = s.life.get(a).unwrap();
@@ -246,12 +252,16 @@ fn a_routine_sends_people_to_work_and_to_bed() {
         s.tick();
     }
     assert!(pos(&s, a).dist2d(shop) <= 2, "at work: {:?}", pos(&s, a));
-    // Jump to 22:30: off to bed, and asleep.
+    // Jump to 22:30: off to bed, and asleep (it takes a few minutes to drop
+    // off once lying down, so give it up to 500 ticks of 2 s).
     let now = s.clock.hour();
     s.clock.skip((22.5 - now) * 3600.0);
     s.life.get_mut(a).unwrap().mind.next_plan = 0;
-    for _ in 0..100 {
+    for _ in 0..500 {
         s.tick();
+        if s.life.get(a).unwrap().mind.asleep {
+            break;
+        }
     }
     let c = s.life.get(a).unwrap();
     assert_eq!(pos(&s, a), bed, "in bed, doing {:?}", c.mind.goal);
@@ -324,7 +334,8 @@ fn hunters_kill_prey_and_eat_it() {
     let c = spawn(&mut s, k.dog, cat, Pos::new(5, 5, 1));
     let r = spawn(&mut s, k.rat, rat, Pos::new(9, 7, 1));
     s.life.get_mut(c).unwrap().needs.hunger = 0.7;
-    for _ in 0..200 {
+    // The chase takes a while, then the corpse (0.6) is a twenty-minute meal.
+    for _ in 0..1500 {
         s.tick();
         if s.things.get(r).is_none() {
             break;

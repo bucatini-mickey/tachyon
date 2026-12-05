@@ -27,11 +27,16 @@
 //!   starting the same work again (same spec name and target) carries on from
 //!   there.
 //!
+//! A job may carry a [`Chore`] (eating, drinking, falling asleep: `chore.rs`).
+//! Those are the engine's own: it does the effect as the work goes on, sends
+//! no `JobDone`, and does not break them off for a need being pressing.
+//!
 //! An AI creature at work stands still: `ai::act` skips its planning and
 //! walking, though it still looks out for danger every few ticks. The game
 //! (or, later, a routine of jobs) puts it where the work is before starting.
 
 use super::body::Does;
+use super::chore::{self, Chore};
 use super::mind::{Control, Goal};
 use super::needs::Needs;
 use super::task::{self, Cannot, Readings, TaskSpec};
@@ -78,6 +83,10 @@ pub struct Job {
     /// ([`Readings`]). Light and air temperature are read off the world at
     /// the worker's cell every time the duration is worked out.
     pub readings: Readings,
+    /// What the engine itself does as the work goes on, for eating, drinking
+    /// and falling asleep (see `chore.rs`). None for a game's job, which the
+    /// game carries out when it sees `JobDone`.
+    pub chore: Option<Chore>,
     /// How far along, 0..1. An `f64`: thousands of tiny steps are added to it,
     /// and rounding in an `f32` could shift the finish by a tick over a long
     /// job.
@@ -97,13 +106,19 @@ pub struct Job {
 impl Job {
     /// A job at `spec` that has not begun, with no target and bare conditions.
     pub fn new(spec: TaskSpec) -> Job {
-        Job { spec, target: None, readings: Readings::default(), progress: 0.0, started: 0, total_secs: 0.0, counted_to: 0.0, rerate_at: 0.0 }
+        Job { spec, target: None, readings: Readings::default(), chore: None, progress: 0.0, started: 0, total_secs: 0.0, counted_to: 0.0, rerate_at: 0.0 }
     }
 
     /// Builder: what it is done to. `self` is taken by value and handed back,
     /// so calls chain: `Job::new(spec).on(Target::Thing(tree))`.
     pub fn on(mut self, target: Target) -> Job {
         self.target = Some(target);
+        self
+    }
+
+    /// Builder: make it a chore the engine carries out (see [`Job::chore`]).
+    pub fn with_chore(mut self, chore: Chore) -> Job {
+        self.chore = Some(chore);
         self
     }
 
@@ -231,7 +246,7 @@ impl Life {
         if c.mind.job.is_some() {
             return Err(Refused::Busy);
         }
-        if let Some(why) = pressing(&c.needs) {
+        if let Some(why) = pressing(&c.needs, job.chore.is_some()) {
             return Err(Refused::Pressing(why));
         }
         job.started = clock.tick;
@@ -284,7 +299,7 @@ impl Life {
 /// Work creature `i`'s job up to the end of this tick, or break it off. Called
 /// by `ai::act` before its own pacing, so a creature that only takes a step
 /// every few ticks still works every tick.
-pub(super) fn run(life: &mut Life, i: usize, world: &World, things: &Things, clock: &Clock) {
+pub(super) fn run(life: &mut Life, i: usize, world: &mut World, things: &mut Things, clock: &Clock) {
     if life.creatures[i].mind.job.is_none() {
         return;
     }
@@ -304,9 +319,29 @@ pub(super) fn run(life: &mut Life, i: usize, world: &World, things: &Things, clo
     // through the box where a `&mut Job` is wanted.)
     let Some(mut job) = life.creatures[i].mind.job.take() else { return };
     let who = life.creatures[i].thing;
+    let before = job.progress;
     match work(&mut job, life, who, world, things, clock) {
-        Ok(true) => life.events.push(LifeEvent::JobDone { who, job }),
-        Ok(false) => life.creatures[i].mind.job = Some(job),
+        Ok(done) => {
+            // A chore's effect comes a little at a time; if it cannot be
+            // done any more (the food was taken, the water is gone) the job
+            // is over.
+            let step = job.progress - before;
+            if let Some(chore) = job.chore.filter(|_| step > 0.0 || done) {
+                if !chore::apply(life, world, things, who, chore, step, done) {
+                    life.creatures[i].mind.job = Some(job);
+                    break_off(life, i, Why::TargetGone);
+                    return;
+                }
+            }
+            if !done {
+                life.creatures[i].mind.job = Some(job);
+            } else {
+                life.creatures[i].mind.next_act = 0; // free again: think at once
+                if job.chore.is_none() {
+                    life.events.push(LifeEvent::JobDone { who, job });
+                }
+            }
+        }
         Err(cannot) => {
             life.creatures[i].mind.job = Some(job);
             break_off(life, i, Why::Unable(cannot));
@@ -356,7 +391,7 @@ fn stop(c: &Creature, things: &Things) -> Option<Why> {
             return Some(why);
         }
     }
-    if let Some(why) = pressing(&c.needs) {
+    if let Some(why) = pressing(&c.needs, job.chore.is_some()) {
         return Some(why);
     }
     if let Some(Target::Thing(t)) = job.target {
@@ -368,8 +403,11 @@ fn stop(c: &Creature, things: &Things) -> Option<Why> {
 }
 
 /// A need too pressing to work through, if any: thirst first, as the AI does.
-fn pressing(n: &Needs) -> Option<Why> {
-    if n.thirst >= CRITICAL {
+/// A chore is how a need is met, so for one nothing is too pressing.
+fn pressing(n: &Needs, chore: bool) -> Option<Why> {
+    if chore {
+        None
+    } else if n.thirst >= CRITICAL {
         Some(Why::Thirsty)
     } else if n.hunger >= CRITICAL {
         Some(Why::Hungry)
@@ -418,6 +456,7 @@ fn break_off(life: &mut Life, i: usize, why: Why) {
 /// also remembered in `Mind::unfinished`.
 pub(super) fn interrupt(c: &mut Creature, events: &mut Vec<LifeEvent>, why: Why) {
     let Some(mut job) = c.mind.job.take() else { return };
+    c.mind.next_act = 0; // free again: think about what to do at once
     job.progress = job.spec.on_break.kept(job.progress);
     events.push(LifeEvent::JobInterrupted { who: c.thing, job: job.clone(), why });
     if job.progress > 0.0 {
