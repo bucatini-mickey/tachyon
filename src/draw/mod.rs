@@ -4,6 +4,7 @@
 
 pub mod display;
 pub mod frame;
+pub mod glyphs;
 pub mod palette;
 pub mod ui;
 pub mod view;

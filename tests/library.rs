@@ -327,3 +327,115 @@ fn saving_is_a_temp_file_then_a_rename() {
     assert!(tachyon::library::write_atomic(&dir.join("nope").join("x.tpart"), "x").is_err());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ---- what a part is for: role, tags, weight and fixed ------------------------------------------------
+
+use tachyon::library::{Meta, MAX_WEIGHT};
+
+#[test]
+fn a_part_with_no_meta_writes_no_meta_lines_so_old_files_come_back_byte_for_byte() {
+    let p = Part::from_text(TPART).unwrap();
+    assert_eq!(p.meta, Meta::default());
+    assert_eq!(p.meta.weight, 1);
+    let text = p.text();
+    assert_eq!(text, TPART);
+    for word in ["role", "tags", "weight", "fixed"] {
+        assert!(!text.contains(word), "{word}");
+    }
+}
+
+#[test]
+fn role_tags_weight_and_fixed_are_saved_after_end_and_read_back() {
+    let mut p = Part::from_text(TPART).unwrap();
+    p.meta = Meta { role: "house".into(), tags: vec!["small".into(), "wood".into()], weight: 3, fixed: true };
+    let text = p.text();
+    assert!(text.contains("end\nrole house\ntags small wood\nweight 3\nfixed\nsocket 1 0 0 n door\n"), "{text}");
+    let back = Part::from_text(&text).unwrap();
+    assert_eq!(back, p);
+    // A game that only wants the plan still reads it: the extra lines sit after `end`.
+    assert!(tachyon::blueprint::Blueprint::from_text(&text).is_ok());
+    // Weight 0 is allowed (never picked) and is written; the default 1 is not.
+    p.meta = Meta { weight: 0, ..Meta::default() };
+    assert!(p.text().contains("weight 0\n"));
+    p.meta.weight = 1;
+    assert!(!p.text().contains("weight"));
+}
+
+#[test]
+fn meta_lines_may_come_before_or_between_sockets_and_each_has_its_own_error() {
+    let ok = format!("{TPART}role tower\n# a note\ntags\n");
+    let p = Part::from_text(&ok).unwrap();
+    assert_eq!((p.meta.role.as_str(), p.meta.tags.len(), p.sockets.len()), ("tower", 0, 2));
+    let bad = |tail: &str| Part::from_text(&format!("{TPART}{tail}")).unwrap_err();
+    // TPART is 11 lines, so the first line after it is 12.
+    let e = bad("role two words\n");
+    assert!(e.starts_with("line 12:") && e.contains("one word"), "{e}");
+    let e = bad("role\n");
+    assert!(e.starts_with("line 12:"), "{e}");
+    let e = bad("weight lots\n");
+    assert!(e.starts_with("line 12:") && e.contains("whole number"), "{e}");
+    let e = bad("weight -1\n");
+    assert!(e.contains("whole number"), "{e}");
+    let e = bad(&format!("weight {}\n", MAX_WEIGHT + 1));
+    assert!(e.contains(&MAX_WEIGHT.to_string()), "{e}");
+    let e = bad("weight\n");
+    assert!(e.contains("whole number"), "{e}");
+    assert!(Part::from_text(&format!("{TPART}weight {MAX_WEIGHT}\n")).is_ok());
+}
+
+#[test]
+fn library_entries_say_which_glyphs_show_as_question_marks_in_ascii() {
+    let mut e = entry(false, "iron", '#', ':', &[]);
+    assert!(e.problems().is_empty());
+    e.glyph = '♥';
+    e.floor = '█';
+    let p = e.problems();
+    assert_eq!(p.len(), 1, "{p:?}");
+    assert!(p[0].contains("glyph ♥") && p[0].contains('?'), "{p:?}");
+    e.floor = 'ß';
+    assert_eq!(e.problems().len(), 2);
+    // A kind has no floor glyph, so only its own is looked at; ink the same as paper hides a material.
+    let k = entry(true, "mast", '|', 'ß', &[]);
+    assert!(k.problems().is_empty());
+    let mut hidden = entry(false, "ghost", '#', '.', &[]);
+    hidden.bg = hidden.fg;
+    assert!(hidden.problems()[0].contains("same colour"));
+}
+
+#[test]
+fn a_part_lists_what_it_uses_and_renames_it_everywhere() {
+    let mut p = Part::from_text(TPART).unwrap();
+    let (mats, kinds) = p.uses();
+    assert_eq!(mats, ["stone block"]);
+    assert!(kinds.is_empty());
+    // Two cells with oak and a door on a third.
+    let c = |m: &str, t: &[&str]| Some(tachyon::blueprint::BpCell { tile: tachyon::tile::Tile::Floor, mat: m.into(), things: t.iter().map(|s| s.to_string()).collect() });
+    p.bp.cells[0] = c("oak", &["door"]);
+    p.bp.cells[1] = c("oak", &[]);
+    let (mats, kinds) = p.uses();
+    assert_eq!((mats, kinds), (vec!["oak".to_string(), "stone block".to_string()], vec!["door".to_string()]));
+    assert_eq!(p.rename_material("oak", "ash"), 2);
+    assert_eq!(p.rename_kind("door", "gate"), 1);
+    assert_eq!(p.rename_material("oak", "ash"), 0, "nothing left to rename");
+    let (mats, kinds) = p.uses();
+    assert!(mats.contains(&"ash".to_string()) && !mats.contains(&"oak".to_string()));
+    assert_eq!(kinds, ["gate"]);
+    // Against a library that lacks them, the part says so.
+    let lib = parse_library(SEED_LIBRARY).unwrap();
+    let probs = p.problems(&lib);
+    assert_eq!(probs.len(), 2, "{probs:?}");
+    assert!(probs.iter().any(|l| l.contains("'ash'")) && probs.iter().any(|l| l.contains("'gate'")));
+    p.sockets.push(p.sockets[0].clone());
+    assert!(p.problems(&lib).iter().any(|l| l.contains("two sockets")));
+}
+
+#[test]
+fn two_parts_are_the_same_plan_whatever_order_their_sockets_were_added_in() {
+    let a = Part::from_text(TPART).unwrap();
+    let mut b = a.clone();
+    b.sockets.reverse();
+    assert_ne!(a, b, "== cares about the order");
+    assert!(a.same_as(&b));
+    b.sockets[0].tag = "other".into();
+    assert!(!a.same_as(&b));
+}

@@ -41,6 +41,13 @@ pub struct BpCell {
     pub things: Vec<String>,
 }
 
+impl BpCell {
+    /// Whether this cell builds anything: everything but open air with nothing in it.
+    pub fn has_content(&self) -> bool {
+        self.tile != Tile::Open || !self.things.is_empty()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Blueprint {
     pub name: String,

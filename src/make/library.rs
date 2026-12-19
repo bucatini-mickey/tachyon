@@ -13,10 +13,13 @@
 //!   tokamak example) writes `use tachyon::library::{Part, Art};`.
 //! - This file uses `crate::...` paths: `crate` is the root of this library.
 
-use crate::blueprint::{Blueprint, BpCell};
+use crate::blueprint::{Blueprint, BpCell, StampReport, MAX_CELLS, MAX_SIDE};
 use crate::color::Rgb;
 use crate::frame::Cell;
+use crate::geom::Pos;
+use crate::things::Things;
 use crate::tile::Tile;
+use crate::world::World;
 
 /// Colours used when a file leaves one out (the Tokamak's ink and background).
 pub const DEFAULT_INK: Rgb = Rgb(222, 214, 196);
@@ -34,6 +37,27 @@ pub struct Entry {
     pub fg: Rgb,
     pub bg: Rgb,
     pub tags: Vec<String>,
+}
+
+impl Entry {
+    /// What is wrong with how this entry will look, one sentence each: a glyph that shows as `?`
+    /// in pure ASCII mode (it has no fold, see [`crate::glyphs`]), or ink the same as the paper.
+    pub fn problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut glyphs = vec![("glyph", self.glyph)];
+        if !self.kind {
+            glyphs.push(("floor glyph", self.floor));
+        }
+        for (what, g) in glyphs {
+            if !crate::glyphs::has_fold(g) {
+                out.push(format!("{what} {g} has no ASCII form, so it shows as ? in ASCII mode"));
+            }
+        }
+        if !self.kind && self.fg == self.bg {
+            out.push("ink and paper are the same colour, so it cannot be seen".into());
+        }
+        out
+    }
 }
 
 pub fn rgb(s: &str) -> Option<Rgb> {
@@ -236,11 +260,221 @@ kind vent | # | 110 120 130 | 0 0 0 | scifi
 kind crate | x | 170 130 80 | 0 0 0 | container
 ";
 
+/// A starter kit of parts, `(name, file text)`, built from the seed library: two houses (one of
+/// them with an upper floor and stairs), and a castle's wall run, tower and gatehouse on a
+/// 4-cell module, so a square curtain wall of any size that is a multiple of 4 snaps together.
+/// They are plain examples to look at, change or throw away; the Tokamak writes them only when
+/// asked.
+pub const STARTER_PARTS: [(&str, &str); 5] = [
+    (
+        "hut",
+        "tachyon-blueprint 1
+name hut
+size 7 6 2
+key # wall oak
+key . floor pine plank
+key d floor pine plank | door
+key t floor pine plank | table
+key b floor pine plank | bed
+level 0
+#######
+#.....#
+#.t.b.#
+#.....#
+#.....#
+###d###
+level 1
+.......
+.......
+.......
+.......
+.......
+.......
+end
+role house
+tags small wood
+weight 3
+socket 3 5 0 s door
+",
+    ),
+    (
+        "cottage",
+        "tachyon-blueprint 1
+name cottage
+size 8 7 3
+key # wall oak
+key w wall glass
+key . floor pine plank
+key d floor pine plank | door
+key t floor pine plank | table
+key h floor pine plank | chair
+key s stair-up pine plank
+key S stair-down pine plank
+key b floor pine plank | bed
+key c floor pine plank | chest
+level 0
+###w####
+#......#
+#.t..s.#
+#.h....#
+#......#
+#......#
+###d####
+level 1
+###w####
+#......#
+#.b..S.#
+#......#
+#.c....#
+#......#
+###w####
+level 2
+........
+........
+........
+........
+........
+........
+........
+end
+role house
+tags wood two-storey
+socket 3 6 0 s door
+",
+    ),
+    (
+        "wall-run",
+        "tachyon-blueprint 1
+name wall-run
+size 4 1 3
+key # wall stone block
+key . floor stone block
+level 0
+####
+level 1
+####
+level 2
+....
+end
+role wall
+tags stone
+socket 0 0 0 w wall
+socket 3 0 0 e wall
+",
+    ),
+    (
+        "tower",
+        "tachyon-blueprint 1
+name tower
+size 5 5 4
+key # wall stone block
+key w wall glass
+key . floor stone block
+key d floor stone block | door
+key l floor stone block | ladder
+level 0
+#####
+#...#
+#.l.#
+#...#
+#d###
+level 1
+##w##
+#...#
+#.l.#
+#...#
+#####
+level 2
+##w##
+#...#
+#.l.#
+#...#
+#####
+level 3
+.....
+.....
+.....
+.....
+.....
+end
+role tower
+tags stone
+socket 2 0 0 n wall
+socket 4 2 0 e wall
+socket 2 4 0 s wall
+socket 0 2 0 w wall
+",
+    ),
+    (
+        "gatehouse",
+        "tachyon-blueprint 1
+name gatehouse
+size 4 3 3
+key # wall stone block
+key . floor stone block
+level 0
+#..#
+#..#
+#..#
+level 1
+####
+####
+####
+level 2
+....
+....
+....
+end
+role gate
+tags stone
+socket 0 1 0 w wall
+socket 3 1 0 e wall
+socket 1 0 0 n road
+socket 1 2 0 s road
+",
+    ),
+];
+
 // ---- parts: a blueprint and its sockets -------------------------------------------------------
 
 pub const DIRS: [&str; 6] = ["n", "e", "s", "w", "up", "down"];
 
-#[derive(Clone, Debug)]
+/// The step a direction takes, in cells: north is up the page (y - 1), east is x + 1, up is z + 1.
+pub fn dir_vec(dir: usize) -> (i32, i32, i32) {
+    match dir {
+        0 => (0, -1, 0),
+        1 => (1, 0, 0),
+        2 => (0, 1, 0),
+        3 => (-1, 0, 0),
+        4 => (0, 0, 1),
+        _ => (0, 0, -1),
+    }
+}
+
+/// The direction that faces back: n and s, e and w, up and down.
+pub fn opposite(dir: usize) -> usize {
+    match dir {
+        0 => 2,
+        1 => 3,
+        2 => 0,
+        3 => 1,
+        4 => 5,
+        _ => 4,
+    }
+}
+
+/// Whether two socket tags may meet: the same tag, or either is `any` (no particular tag,
+/// which is also what a socket written without a tag reads as).
+pub fn tags_fit(a: &str, b: &str) -> bool {
+    a == b || a == "any" || b == "any"
+}
+
+/// A place on a part where another part may join: a cell, a face of it (`dir`, an index
+/// into [`DIRS`]) and a tag saying what fits there (`wall`, `door`, `deck`...).
+///
+/// Two parts join when their sockets face each other and their tags fit. The part on the
+/// far side then fills the cell the socket faces, so parts touch and never share a cell.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Socket {
     pub x: i32,
     pub y: i32,
@@ -249,15 +483,65 @@ pub struct Socket {
     pub tag: String,
 }
 
-#[derive(Clone)]
+impl Socket {
+    /// Whether this socket and `other` (on another part) face each other with tags that fit.
+    pub fn meets(&self, other: &Socket) -> bool {
+        other.dir == opposite(self.dir) && tags_fit(&self.tag, &other.tag)
+    }
+
+    /// Where the origin of the part holding `other` must go, measured from the origin of the
+    /// part holding `self`, so that `other` sits in the cell this socket faces.
+    pub fn join_at(&self, other: &Socket) -> Pos {
+        let (dx, dy, dz) = dir_vec(self.dir);
+        Pos::new(self.x + dx - other.x, self.y + dy - other.y, self.z + dz - other.z)
+    }
+}
+
+/// What a part is for, so a generator can choose among parts. Saved after the part's `end`
+/// line as `role`, `tags`, `weight` and `fixed` lines, each only when it differs from the
+/// default, so a file with none of them reads and writes back unchanged.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Meta {
+    /// What it is: `house`, `tower`, `wall`, `gate`... One word; empty means unsaid.
+    pub role: String,
+    /// Free words to filter on (`small`, `stone`, `poor`).
+    pub tags: Vec<String>,
+    /// How often a generator picks it among parts of its role (0 never, default 1).
+    pub weight: u32,
+    /// Never turned or mirrored when placed (a ship, a sign with writing on it).
+    pub fixed: bool,
+}
+
+pub const MAX_WEIGHT: u32 = 1000;
+
+impl Default for Meta {
+    fn default() -> Meta {
+        Meta { role: String::new(), tags: Vec::new(), weight: 1, fixed: false }
+    }
+}
+
+/// What [`Part::resized`] could not keep.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Lost {
+    pub cells: usize,
+    pub sockets: usize,
+}
+
+/// A building plan: a blueprint, the sockets where it joins other parts, and what it is for.
+/// Rust note: `derive(PartialEq)` lets tests compare whole parts with `assert_eq!`.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Part {
     pub bp: Blueprint,
     pub sockets: Vec<Socket>,
+    pub meta: Meta,
 }
 
 impl Part {
     pub fn new(name: &str, w: i32, h: i32, d: i32) -> Part {
-        Part { bp: Blueprint { name: name.into(), w, h, d, cells: vec![None; (w * h * d) as usize] }, sockets: Vec::new() }
+        Part { bp: Blueprint { name: name.into(), w, h, d, cells: vec![None; (w * h * d) as usize] }, sockets: Vec::new(), meta: Meta::default() }
+    }
+    pub fn name(&self) -> &str {
+        &self.bp.name
     }
     pub fn idx(&self, x: i32, y: i32, z: i32) -> usize {
         ((z * self.bp.h + y) * self.bp.w + x) as usize
@@ -265,8 +549,38 @@ impl Part {
     pub fn inside(&self, x: i32, y: i32) -> bool {
         x >= 0 && y >= 0 && x < self.bp.w && y < self.bp.h
     }
+    /// Whether two parts are the same plan: the same size, cells and meta, and the same
+    /// sockets in whatever order they were added (`==` is stricter: it cares about the order).
+    pub fn same_as(&self, other: &Part) -> bool {
+        let key = |s: &Socket| (s.x, s.y, s.z, s.dir, s.tag.clone());
+        let (mut a, mut b): (Vec<_>, Vec<_>) = (self.sockets.iter().map(key).collect(), other.sockets.iter().map(key).collect());
+        a.sort();
+        b.sort();
+        self.bp == other.bp && self.meta == other.meta && a == b
+    }
+    /// The cell at (x, y, z) if it builds anything (open air with nothing in it does not).
+    pub fn content(&self, x: i32, y: i32, z: i32) -> Option<&BpCell> {
+        self.bp.get(x, y, z).filter(|c| c.has_content())
+    }
+    /// The index of the socket in cell (x, y, z), if any.
+    pub fn socket_at(&self, x: i32, y: i32, z: i32) -> Option<usize> {
+        self.sockets.iter().position(|k| k.x == x && k.y == y && k.z == z)
+    }
     pub fn text(&self) -> String {
         let mut s = self.bp.to_text();
+        let m = &self.meta;
+        if !m.role.is_empty() {
+            s += &format!("role {}\n", m.role);
+        }
+        if !m.tags.is_empty() {
+            s += &format!("tags {}\n", m.tags.join(" "));
+        }
+        if m.weight != 1 {
+            s += &format!("weight {}\n", m.weight);
+        }
+        if m.fixed {
+            s += "fixed\n";
+        }
         for k in &self.sockets {
             s += &format!("socket {} {} {} {} {}\n", k.x, k.y, k.z, DIRS[k.dir], k.tag);
         }
@@ -275,27 +589,45 @@ impl Part {
     pub fn from_text(text: &str) -> Result<Part, String> {
         let (bp, used) = Blueprint::parse(text)?;
         let mut sockets = Vec::new();
+        let mut meta = Meta::default();
         for (i, line) in text.lines().enumerate().skip(used) {
             let n = i + 1;
             let v: Vec<&str> = line.split_whitespace().collect();
             if v.is_empty() || v[0].starts_with('#') {
                 continue;
             }
-            if v[0] != "socket" {
-                return Err(format!("line {n}: unknown line '{}' after end", v[0]));
+            match v[0] {
+                "socket" => {
+                    if v.len() < 5 {
+                        return Err(format!("line {n}: socket needs x y z direction [tag], found {} field(s)", v.len() - 1));
+                    }
+                    let c = |k: usize| v[k].parse::<i32>().map_err(|e| format!("line {n}: bad socket number '{}': {e}", v[k]));
+                    let (x, y, z) = (c(1)?, c(2)?, c(3)?);
+                    let dir = DIRS.iter().position(|d| *d == v[4]).ok_or(format!("line {n}: unknown direction '{}' (use n, e, s, w, up or down)", v[4]))?;
+                    if x < 0 || y < 0 || z < 0 || x >= bp.w || y >= bp.h || z >= bp.d {
+                        return Err(format!("line {n}: socket at {x} {y} {z} is outside the part ({} x {} x {})", bp.w, bp.h, bp.d));
+                    }
+                    sockets.push(Socket { x, y, z, dir, tag: v.get(5).unwrap_or(&"any").to_string() });
+                }
+                "role" => {
+                    if v.len() != 2 {
+                        return Err(format!("line {n}: role is one word, found {}", v.len() - 1));
+                    }
+                    meta.role = v[1].to_string();
+                }
+                "tags" => meta.tags = v[1..].iter().map(|s| s.to_string()).collect(),
+                "weight" => {
+                    meta.weight = v
+                        .get(1)
+                        .and_then(|s| s.parse::<u32>().ok())
+                        .filter(|w| *w <= MAX_WEIGHT)
+                        .ok_or(format!("line {n}: weight is a whole number from 0 to {MAX_WEIGHT}"))?;
+                }
+                "fixed" => meta.fixed = true,
+                other => return Err(format!("line {n}: unknown line '{other}' after end")),
             }
-            if v.len() < 5 {
-                return Err(format!("line {n}: socket needs x y z direction [tag], found {} field(s)", v.len() - 1));
-            }
-            let c = |k: usize| v[k].parse::<i32>().map_err(|e| format!("line {n}: bad socket number '{}': {e}", v[k]));
-            let (x, y, z) = (c(1)?, c(2)?, c(3)?);
-            let dir = DIRS.iter().position(|d| *d == v[4]).ok_or(format!("line {n}: unknown direction '{}' (use n, e, s, w, up or down)", v[4]))?;
-            if x < 0 || y < 0 || z < 0 || x >= bp.w || y >= bp.h || z >= bp.d {
-                return Err(format!("line {n}: socket at {x} {y} {z} is outside the part ({} x {} x {})", bp.w, bp.h, bp.d));
-            }
-            sockets.push(Socket { x, y, z, dir, tag: v.get(5).unwrap_or(&"any").to_string() });
         }
-        Ok(Part { bp, sockets })
+        Ok(Part { bp, sockets, meta })
     }
     /// A level more on top (or one fewer), keeping what is built.
     pub fn resize_depth(&mut self, d: i32) {
@@ -304,6 +636,43 @@ impl Part {
         self.bp.cells.resize(plane * d as usize, None);
         self.bp.d = d;
         self.sockets.retain(|k| k.z < d);
+    }
+    /// The same part in a box of a new size, with what is built moved by `shift` (cells, rows,
+    /// levels) first. What lands outside the new box is dropped, and counted in the `Lost`
+    /// that comes back, so a caller can say so. The size is checked like a file's is.
+    pub fn resized(&self, w: i32, h: i32, d: i32, shift: Pos) -> Result<(Part, Lost), String> {
+        if w < 1 || h < 1 || d < 1 {
+            return Err(format!("A part is at least 1 x 1 x 1, not {w} x {h} x {d}"));
+        }
+        if w > MAX_SIDE || h > MAX_SIDE || d > MAX_SIDE || (w as i64) * (h as i64) * (d as i64) > MAX_CELLS {
+            return Err(format!("{w} x {h} x {d} is too big (at most {MAX_SIDE} on a side and {MAX_CELLS} cells)"));
+        }
+        let mut lost = Lost::default();
+        let mut cells = vec![None; (w * h * d) as usize];
+        for z in 0..self.bp.d {
+            for y in 0..self.bp.h {
+                for x in 0..self.bp.w {
+                    let Some(c) = &self.bp.cells[self.idx(x, y, z)] else { continue };
+                    let (nx, ny, nz) = (x + shift.x, y + shift.y, z + shift.z);
+                    if nx < 0 || ny < 0 || nz < 0 || nx >= w || ny >= h || nz >= d {
+                        lost.cells += 1;
+                    } else {
+                        cells[((nz * h + ny) * w + nx) as usize] = Some(c.clone());
+                    }
+                }
+            }
+        }
+        let mut sockets = Vec::new();
+        for k in &self.sockets {
+            let (nx, ny, nz) = (k.x + shift.x, k.y + shift.y, k.z + shift.z);
+            if nx < 0 || ny < 0 || nz < 0 || nx >= w || ny >= h || nz >= d {
+                lost.sockets += 1;
+            } else {
+                sockets.push(Socket { x: nx, y: ny, z: nz, ..k.clone() });
+            }
+        }
+        let bp = Blueprint { name: self.bp.name.clone(), w, h, d, cells };
+        Ok((Part { bp, sockets, meta: self.meta.clone() }, lost))
     }
     /// The level below, built again on level `z`: walls and floors carry up, stairs up meet
     /// stairs down, and the things stay where they were.
@@ -325,6 +694,151 @@ impl Part {
                 self.bp.cells[i] = below;
             }
         }
+    }
+
+    // ---- turning and mirroring -------------------------------------------------------------
+
+    /// Builds a new part of size `w` x `h` where the cell at (x, y) goes to `to(x, y)` on every
+    /// level, and a socket facing `dir` faces `turn(dir)`. Rust note: `impl Fn(i32, i32) -> ...`
+    /// as a parameter type means "any closure or function of this shape".
+    fn remapped(&self, w: i32, h: i32, to: impl Fn(i32, i32) -> (i32, i32), turn: impl Fn(usize) -> usize) -> Part {
+        let d = self.bp.d;
+        let mut cells = vec![None; (w * h * d) as usize];
+        for z in 0..d {
+            for y in 0..self.bp.h {
+                for x in 0..self.bp.w {
+                    let (nx, ny) = to(x, y);
+                    cells[((z * h + ny) * w + nx) as usize] = self.bp.cells[self.idx(x, y, z)].clone();
+                }
+            }
+        }
+        let sockets = self
+            .sockets
+            .iter()
+            .map(|k| {
+                let (nx, ny) = to(k.x, k.y);
+                Socket { x: nx, y: ny, z: k.z, dir: turn(k.dir), tag: k.tag.clone() }
+            })
+            .collect();
+        Part { bp: Blueprint { name: self.bp.name.clone(), w, h, d, cells }, sockets, meta: self.meta.clone() }
+    }
+    /// Turned a quarter clockwise (seen from above, north up): the north side becomes the east
+    /// side. Sockets turn with it; up and down stay.
+    pub fn rotated(&self) -> Part {
+        let h = self.bp.h;
+        self.remapped(h, self.bp.w, |x, y| (h - 1 - y, x), |d| if d < 4 { (d + 1) % 4 } else { d })
+    }
+    /// Mirrored left to right: west and east swap.
+    pub fn flipped(&self) -> Part {
+        let w = self.bp.w;
+        self.remapped(w, self.bp.h, |x, y| (w - 1 - x, y), |d| match d {
+            1 => 3,
+            3 => 1,
+            d => d,
+        })
+    }
+    /// Mirrored top to bottom: north and south swap.
+    pub fn flipped_y(&self) -> Part {
+        let h = self.bp.h;
+        self.remapped(self.bp.w, h, |x, y| (x, h - 1 - y), |d| match d {
+            0 => 2,
+            2 => 0,
+            d => d,
+        })
+    }
+    /// Mirrored left to right if `flip`, then turned `rot` quarters clockwise: any of the eight
+    /// ways a part can sit on the ground.
+    pub fn oriented(&self, rot: u8, flip: bool) -> Part {
+        let mut p = if flip { self.flipped() } else { self.clone() };
+        for _ in 0..rot % 4 {
+            p = p.rotated();
+        }
+        p
+    }
+
+    // ---- joining ---------------------------------------------------------------------------
+
+    /// How many cells both this part and `other` build, when `other`'s origin is at `at` from
+    /// this part's origin. Open air with nothing in it does not count: it builds nothing.
+    pub fn overlap(&self, other: &Part, at: Pos) -> usize {
+        let mut n = 0;
+        for z in 0..other.bp.d {
+            for y in 0..other.bp.h {
+                for x in 0..other.bp.w {
+                    if other.content(x, y, z).is_some() && self.content(x + at.x, y + at.y, z + at.z).is_some() {
+                        n += 1;
+                    }
+                }
+            }
+        }
+        n
+    }
+
+    // ---- what it refers to -----------------------------------------------------------------
+
+    /// The material names and thing kinds its cells use, each once, in order of first use.
+    pub fn uses(&self) -> (Vec<String>, Vec<String>) {
+        let (mut mats, mut kinds): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+        for c in self.bp.cells.iter().flatten() {
+            if !c.mat.is_empty() && !mats.contains(&c.mat) {
+                mats.push(c.mat.clone());
+            }
+            for t in &c.things {
+                if !kinds.contains(t) {
+                    kinds.push(t.clone());
+                }
+            }
+        }
+        (mats, kinds)
+    }
+    /// Every use of material `old` becomes `new`. Returns how many cells changed.
+    pub fn rename_material(&mut self, old: &str, new: &str) -> usize {
+        let mut n = 0;
+        for c in self.bp.cells.iter_mut().flatten() {
+            if c.mat == old {
+                c.mat = new.to_string();
+                n += 1;
+            }
+        }
+        n
+    }
+    /// Every use of thing kind `old` becomes `new`. Returns how many things changed.
+    pub fn rename_kind(&mut self, old: &str, new: &str) -> usize {
+        let mut n = 0;
+        for t in self.bp.cells.iter_mut().flatten().flat_map(|c| c.things.iter_mut()) {
+            if t == old {
+                *t = new.to_string();
+                n += 1;
+            }
+        }
+        n
+    }
+    /// What is wrong with this part against a library, one sentence each: materials and things
+    /// the library does not have, and two sockets in one cell.
+    pub fn problems(&self, lib: &[Entry]) -> Vec<String> {
+        let mut out = Vec::new();
+        let (mats, kinds) = self.uses();
+        for m in mats.iter().filter(|m| !lib.iter().any(|e| !e.kind && &e.name == *m)) {
+            out.push(format!("uses material '{m}', which the library does not have"));
+        }
+        for k in kinds.iter().filter(|k| !lib.iter().any(|e| e.kind && &e.name == *k)) {
+            out.push(format!("uses thing '{k}', which the library does not have"));
+        }
+        for (i, a) in self.sockets.iter().enumerate() {
+            if self.sockets[..i].iter().any(|b| (a.x, a.y, a.z) == (b.x, b.y, b.z)) {
+                out.push(format!("two sockets in the cell {},{} level {}", a.x, a.y, a.z + 1));
+            }
+        }
+        out
+    }
+
+    // ---- stamping --------------------------------------------------------------------------
+
+    /// Builds the part into a world with its lowest corner at `origin`, turned and mirrored as
+    /// [`Part::oriented`] says. What the report names (materials or things the game lacks) was
+    /// not built.
+    pub fn stamp(&self, world: &mut World, things: &mut Things, origin: Pos, rot: u8, flip: bool) -> StampReport {
+        self.oriented(rot, flip).bp.stamp(world, things, origin)
     }
 }
 

@@ -41,6 +41,15 @@ pub const PALETTE: [Rgb; 16] = [
     Rgb(110, 76, 44),
 ];
 
+/// The ink names, in palette order: for pickers and messages ("snaps to gold").
+pub const NAMES: [&str; 16] =
+    ["ink", "deep", "slate", "grey", "silver", "cream", "gold", "orange", "rubric", "blood", "green", "moss", "blue", "navy", "violet", "brown"];
+
+/// The name of the palette ink nearest to `c`.
+pub fn name(c: Rgb) -> &'static str {
+    NAMES[nearest(c)]
+}
+
 /// Index of the palette ink nearest to `c` (squared distance, green-weighted).
 pub fn nearest(c: Rgb) -> usize {
     let d = |p: Rgb| {
@@ -67,6 +76,17 @@ pub fn shade(ink: u8, step: usize) -> Rgb {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_ink_has_its_name_and_names_itself() {
+        assert_eq!(NAMES[GOLD as usize], "gold");
+        assert_eq!(NAMES[BROWN as usize], "brown");
+        assert_eq!(NAMES[INK as usize], "ink");
+        for (i, c) in PALETTE.iter().enumerate() {
+            assert_eq!(nearest(*c), i, "{}", NAMES[i]);
+            assert_eq!(name(*c), NAMES[i]);
+        }
+    }
 
     #[test]
     fn shades_darken_toward_black() {
