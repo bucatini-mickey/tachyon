@@ -9,6 +9,7 @@
 //! highest level drawn, the cell shows the first thing its ray meets: a thing
 //! standing on a level, the top of a wall, the side of a wall (sampled half a
 //! level down, so walls get faces), or the ground (floor, stair, liquid, fire).
+//! Gas the ray passes through and falling rain are drawn as in the slice.
 //!
 //! When something is overhead (a roof, a ceiling, the rock over a tunnel)
 //! everything above the view's level is cut away, which gives back the slice.
@@ -19,8 +20,13 @@
 //! and far levels slide apart while you move and settle when you stop: motion
 //! parallax made of character steps. With `glide` off it jumps, and the depth
 //! is still there, radial from the centre.
+//!
+//! What each cell showed is kept ([`MapView::shown`]), so a game can name what
+//! the player looks at or clicks on. The same projection serves whatever a game
+//! draws over the view: [`MapView::project`] puts a point at a height on the
+//! screen and [`MapView::meets`] says where a cell's ray crosses a height.
 
-use super::{stain, Look, MapView, Stamp, HAZE, VOID};
+use super::{in_gas, rained_on, stain, Look, MapView, Stamp, HAZE, VOID};
 use crate::color::Rgb;
 use crate::frame::{Cell, Frame};
 use crate::geom::{Pos, Rect};
@@ -34,17 +40,64 @@ use crate::world::World;
 /// How many levels above the view's level are drawn when nothing is overhead.
 pub const PARALLAX_UP: i32 = 4;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Hit {
+/// What a cell's ray met first.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Met {
+    /// Nothing all the way down (or off the grid): the cell is empty.
+    Nothing,
+    /// Something out of the observer's sight: the cell is black.
+    Unseen,
+    /// A thing standing on a level: a creature, furniture, an item.
     Thing,
+    /// The top of a wall.
     Top,
+    /// The side of a wall.
     Side,
+    /// Met at a level's floor: floor, stair, liquid, fire, or the foot of a wall.
     Ground,
+}
+
+/// What one cell of the last parallax draw showed.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Shown {
+    /// The cell on the view's level under it: what the cursor and `marks` light up.
+    pub floor: Pos,
+    /// The cell drawn there: the one the ray met, or `floor` when it met nothing.
+    pub at: Pos,
+    /// How far above the view's floor the ray met it, in levels.
+    pub height: f32,
+    pub met: Met,
+}
+
+/// How the last parallax draw looked at the world.
+#[derive(Clone, Copy)]
+pub(super) struct Lens {
+    /// Where the camera was (it may still be gliding).
+    cam: [f32; 3],
+    k: f32,
+    /// The level viewed, and the size of the view in cells.
+    z: i32,
+    cols: i32,
+    rows: i32,
+}
+
+impl Lens {
+    /// How far from the camera a ray one cell off centre reaches at grid height `h`.
+    fn scale(&self, h: f32) -> f32 {
+        1.0 / (1.0 + self.k * (h - self.cam[2])).max(0.3)
+    }
+
+    /// The grid column that the ray of cell (sx, sy) meets at grid height `h`.
+    fn at(&self, sx: i32, sy: i32, h: f32) -> (i32, i32) {
+        let s = self.scale(h);
+        let (dx, dy) = ((sx - self.cols / 2) as f32, (sy - self.rows / 2) as f32);
+        ((self.cam[0] + dx * s).round() as i32, (self.cam[1] + dy * s).round() as i32)
+    }
 }
 
 /// What a ray met: the kind, the cell, and its height above the view's level.
 struct RayHit {
-    kind: Hit,
+    kind: Met,
     at: Pos,
     height: f32,
 }
@@ -71,6 +124,34 @@ impl MapView {
         self.parallax <= 0.0 || self.cam.is_none_or(|c| c[0] == self.center.x as f32 && c[1] == self.center.y as f32 && c[2] == self.center.z as f32)
     }
 
+    /// What the last draw showed at (sx, sy), a cell of the view: a column and
+    /// row of the area drawn into, a `wide` cell counting as one. `None` outside
+    /// it, or when the last draw was the slice (where cell (sx, sy) is simply
+    /// `center` less half the view, plus (sx, sy)).
+    pub fn shown(&self, sx: i32, sy: i32) -> Option<Shown> {
+        let l = self.lens?;
+        if sx < 0 || sy < 0 || sx >= l.cols || sy >= l.rows {
+            return None;
+        }
+        self.shown.get((sy * l.cols + sx) as usize).copied()
+    }
+
+    /// The grid column (x, y) where the ray of view cell (sx, sy) crosses the
+    /// height `h` levels above the view's floor, as of the last parallax draw.
+    pub fn meets(&self, sx: i32, sy: i32, h: f32) -> Option<(i32, i32)> {
+        let l = self.lens?;
+        Some(l.at(sx, sy, l.z as f32 + h))
+    }
+
+    /// The view cell where a point `h` levels above the view's floor at grid
+    /// (x, y) lands, as of the last parallax draw: `meets` the other way round.
+    /// Whole numbers are cell centres. It may be off the view.
+    pub fn project(&self, x: f32, y: f32, h: f32) -> Option<(i32, i32)> {
+        let l = self.lens?;
+        let s = l.scale(l.z as f32 + h);
+        Some((l.cols / 2 + ((x - l.cam[0]) / s).round() as i32, l.rows / 2 + ((y - l.cam[1]) / s).round() as i32))
+    }
+
     /// How far out the lowest level drawn is sampled, as a factor of the screen offset.
     pub(super) fn parallax_reach(&self) -> f32 {
         1.0 / (1.0 - self.parallax * (self.depth.max(0) as f32 + 1.0)).max(0.3)
@@ -80,7 +161,6 @@ impl MapView {
     pub(super) fn draw_parallax(&mut self, scene: &Scene, frame: &mut Frame, area: Rect, cols: i32, rows: i32, z: i32, day: [f32; 3], tick: u64) {
         let world = &scene.world;
         let things = &scene.things;
-        let k = self.parallax;
 
         // The camera eases after the centre, or jumps to it.
         let target = [self.center.x as f32, self.center.y as f32, z as f32];
@@ -97,14 +177,19 @@ impl MapView {
             _ => target,
         };
         self.cam = Some(cam);
+        let lens = Lens { cam, k: self.parallax, z, cols, rows };
+        self.lens = Some(lens);
+        // Taken out while drawing and put back after, so the sight test below can borrow the view.
+        let mut record = std::mem::take(&mut self.shown);
+        record.clear();
+        record.reserve((cols * rows) as usize);
 
         let covered = Self::covered(world, Pos::new(self.center.x, self.center.y, z));
         let z_top = if covered { z } else { (z + PARALLAX_UP).min(world.d - 1) };
         let z_bot = (z - self.depth.max(0)).max(0);
-        let scale = move |h: f32| 1.0 / (1.0 + k * (h - cam[2])).max(0.3);
 
         // Things, stamped into a window wide enough for the lowest level's rays.
-        let reach = scale(z_bot as f32) + 0.05;
+        let reach = lens.scale(z_bot as f32) + 0.05;
         let (wx0, wy0) = ((cam[0] - (cols / 2 + 2) as f32 * reach).floor() as i32, (cam[1] - (rows / 2 + 2) as f32 * reach).floor() as i32);
         let (ww, wh) = (((cols + 4) as f32 * reach).ceil() as i32 + 2, ((rows + 4) as f32 * reach).ceil() as i32 + 2);
         let levels = (z_top - z_bot + 1).max(0);
@@ -146,51 +231,56 @@ impl MapView {
 
         for sy in 0..rows {
             for sx in 0..cols {
-                let (dx, dy) = ((sx - cols / 2) as f32, (sy - rows / 2) as f32);
-                let proj = |h: f32| -> (i32, i32) {
-                    let s = scale(h);
-                    ((cam[0] + dx * s).round() as i32, (cam[1] + dy * s).round() as i32)
-                };
-                let (fx, fy) = proj(z as f32);
+                let (fx, fy) = lens.at(sx, sy, z as f32);
                 let floor_at = Pos::new(fx, fy, z);
+                let shown = |at: Pos, height: f32, met: Met| Shown { floor: floor_at, at, height, met };
 
                 // Walk the ray down from the highest level drawn.
                 let mut hit: Option<RayHit> = None;
+                // The thickest gas it passes through on the way.
+                let mut fumes: Option<usize> = None;
                 for zz in (z_bot..=z_top).rev() {
                     let zf = zz as f32;
-                    let (x, y) = proj(zf + 0.6);
+                    let (x, y) = lens.at(sx, sy, zf + 0.5);
+                    if world.contains(x, y, zz) {
+                        let i = world.idx(x, y, zz);
+                        if world.gas[i] > fumes.map_or(0, |j| world.gas[j]) {
+                            fumes = Some(i);
+                        }
+                    }
+                    let (x, y) = lens.at(sx, sy, zf + 0.6);
                     if let Some(s) = slot(x, y, zz).map(|i| self.pstamp[i]) {
                         if let Some((_, _, layer, _)) = s.top {
                             let p = Pos::new(x, y, zz);
                             let (v, m) = sight(p);
                             if v || (m && layer == Layer::Furniture) {
-                                hit = Some(RayHit { kind: Hit::Thing, at: p, height: zf + 0.6 - z as f32 });
+                                hit = Some(RayHit { kind: Met::Thing, at: p, height: zf + 0.6 - z as f32 });
                                 break;
                             }
                         }
                     }
-                    let (x, y) = proj(zf + 1.0);
+                    let (x, y) = lens.at(sx, sy, zf + 1.0);
                     if world.contains(x, y, zz) && world.tile[world.idx(x, y, zz)].is_wall() {
-                        hit = Some(RayHit { kind: Hit::Top, at: Pos::new(x, y, zz), height: zf + 1.0 - z as f32 });
+                        hit = Some(RayHit { kind: Met::Top, at: Pos::new(x, y, zz), height: zf + 1.0 - z as f32 });
                         break;
                     }
-                    let (x, y) = proj(zf + 0.5);
+                    let (x, y) = lens.at(sx, sy, zf + 0.5);
                     if world.contains(x, y, zz) && world.tile[world.idx(x, y, zz)].is_wall() {
-                        hit = Some(RayHit { kind: Hit::Side, at: Pos::new(x, y, zz), height: zf + 0.5 - z as f32 });
+                        hit = Some(RayHit { kind: Met::Side, at: Pos::new(x, y, zz), height: zf + 0.5 - z as f32 });
                         break;
                     }
-                    let (x, y) = proj(zf);
+                    let (x, y) = lens.at(sx, sy, zf);
                     if world.contains(x, y, zz) {
                         let i = world.idx(x, y, zz);
                         if world.tile[i] != Tile::Open || world.fluid[i] > 0 || world.fire[i] > 0 {
-                            hit = Some(RayHit { kind: Hit::Ground, at: Pos::new(x, y, zz), height: zf - z as f32 });
+                            hit = Some(RayHit { kind: Met::Ground, at: Pos::new(x, y, zz), height: zf - z as f32 });
                             break;
                         }
                     }
                 }
 
                 // A door or stair on the view's own level shows through whatever is over it.
-                if hit.as_ref().is_none_or(|h| h.height > 0.55 && !(h.kind == Hit::Thing && h.at.z == z)) && world.contains(fx, fy, z) {
+                if hit.as_ref().is_none_or(|h| h.height > 0.55 && !(h.kind == Met::Thing && h.at.z == z)) && world.contains(fx, fy, z) {
                     let tile = world.tile(floor_at);
                     let stair = matches!(tile, Tile::StairUp | Tile::StairDown | Tile::StairUpDown);
                     let door = things.at(floor_at).map(|(_, t)| (t, things.kind_of(t))).find(|(_, kd)| kd.door);
@@ -208,18 +298,31 @@ impl MapView {
                         look = self.lit(world, look, v, day);
                         let (c1, c2) = self.finish(look, floor_at);
                         self.put(frame, area, sx, sy, c1, c2);
+                        record.push(shown(floor_at, 0.0, Met::Ground));
                         continue;
                     }
                 }
 
                 let Some(h) = hit else {
-                    let c = if world.contains(fx, fy, z) { Cell::new(' ', Rgb::BLACK, Rgb(4, 5, 10)) } else { Cell::new(' ', VOID, VOID) };
-                    self.put(frame, area, sx, sy, c, c);
+                    // Open air all the way down, or off the grid.
+                    let inside = world.contains(fx, fy, z);
+                    let mut look = Look { ch: ' ', ch2: ' ', fg: if inside { Rgb::BLACK } else { VOID }, bg: if inside { Rgb(4, 5, 10) } else { VOID }, emissive: false, k: 0, light_at: floor_at, face: false, at: floor_at };
+                    if inside && sight(floor_at).0 {
+                        if let Some(i) = fumes {
+                            in_gas(world, i, &mut look);
+                            look = self.lit(world, look, true, day);
+                        }
+                        rained_on(world, world.idx(fx, fy, z), floor_at, tick, &mut look);
+                    }
+                    let (c1, c2) = self.finish(look, floor_at);
+                    self.put(frame, area, sx, sy, c1, c2);
+                    record.push(shown(floor_at, 0.0, Met::Nothing));
                     continue;
                 };
                 let (v, m) = sight(h.at);
                 if !v && !m {
                     self.put(frame, area, sx, sy, blank, blank);
+                    record.push(shown(floor_at, 0.0, Met::Unseen));
                     continue;
                 }
                 let at = h.at;
@@ -227,7 +330,7 @@ impl MapView {
                 let i = world.idx(x, y, zz);
                 let mut look = Look { ch: ' ', ch2: ' ', fg: Rgb::BLACK, bg: Rgb::BLACK, emissive: false, k: (z - zz).max(0), light_at: at, face: false, at };
                 match h.kind {
-                    Hit::Thing => {
+                    Met::Thing => {
                         let s = slot(x, y, zz).map(|i| self.pstamp[i]).unwrap_or_default();
                         let (glyph, fg, layer, emits) = s.top.unwrap_or((' ', Rgb::BLACK, Layer::Item, false));
                         let mut under = self.terrain(world, things, x, y, zz, tick, look);
@@ -242,7 +345,7 @@ impl MapView {
                             }
                         }
                     }
-                    Hit::Top => {
+                    Met::Top => {
                         let mat = world.mats.get(world.mat[i]);
                         let cut = covered && zz == z_top && world.index(at.up()).is_some_and(|j| world.tile[j].is_wall());
                         look = self.terrain(world, things, x, y, zz, tick, look);
@@ -261,7 +364,7 @@ impl MapView {
                             }
                         }
                     }
-                    Hit::Side => {
+                    Met::Side => {
                         look = self.terrain(world, things, x, y, zz, tick, look);
                         let mat = world.mats.get(world.mat[i]);
                         if mat.style == WallStyle::Solid {
@@ -271,7 +374,8 @@ impl MapView {
                         look.fg = look.fg.scale(0.55);
                         look.face = true;
                     }
-                    Hit::Ground => {
+                    // (The ground: a ray that met nothing went another way above.)
+                    Met::Ground | Met::Nothing | Met::Unseen => {
                         if world.fire[i] > 0 && v {
                             let hh = hash3(x, y, zz, (tick / 2) as u32);
                             let flames = [Rgb(255, 232, 100), Rgb(255, 150, 40), Rgb(232, 72, 20)];
@@ -285,13 +389,28 @@ impl MapView {
                         }
                     }
                 }
+                // A burning wall keeps its shape and takes the colours of the flames.
+                if matches!(h.kind, Met::Top | Met::Side) && world.fire[i] > 0 && v {
+                    let hh = hash3(x, y, zz, (tick / 2) as u32);
+                    look.fg = [Rgb(255, 232, 100), Rgb(255, 150, 40), Rgb(232, 72, 20)][(hh % 3) as usize];
+                    look.bg = Rgb(96, 22, 0);
+                    look.emissive = true;
+                }
                 if v {
+                    if let Some(j) = fumes {
+                        in_gas(world, j, &mut look);
+                    }
                     if look.k > 0 {
                         let f = (1.0 - 0.17 * look.k as f32).max(0.2);
                         look.fg = look.fg.scale(f).lerp(HAZE, 0.14 * look.k as f32);
                         look.bg = look.bg.scale(f);
                     }
                     look = self.lit(world, look, true, day);
+                    // Rain is judged where it falls: the air over a wall's top, else the cell itself.
+                    let air = if h.kind == Met::Top { at.up() } else { at };
+                    if let Some(j) = world.index(air) {
+                        rained_on(world, j, floor_at, tick, &mut look);
+                    }
                     if self.overlay != super::Overlay::None {
                         self.apply_overlay(world, &mut look, i, day);
                     }
@@ -300,8 +419,10 @@ impl MapView {
                 }
                 let (c1, c2) = self.finish(look, floor_at);
                 self.put(frame, area, sx, sy, c1, c2);
+                record.push(shown(at, h.height, h.kind));
             }
         }
+        self.shown = record;
     }
 
     /// Light a visible look (emissive ones light themselves); grey it if only remembered.

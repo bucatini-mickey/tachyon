@@ -44,7 +44,7 @@ use crate::scene::Scene;
 use crate::sea::{screen_axes, Sea, G, RHO_AIR, RHO_SEA};
 use crate::things::Layer;
 use crate::tile::Tile;
-use crate::view::MapView;
+use crate::view::{MapView, Met};
 use crate::world::FULL;
 use std::f32::consts::{PI, TAU};
 
@@ -874,9 +874,13 @@ pub fn collide<C: std::borrow::BorrowMut<Craft>>(crafts: &mut [C]) {
 
 /// Draw `craft` with `view` (a normal map view of her grid, bow up), then
 /// the sea and any `others` around and alongside her, sampled in sea space
-/// where her grid ends.
+/// where her grid ends. A view with `parallax` on is painted so too.
 pub fn draw(frame: &mut Frame, area: Rect, view: &mut MapView, craft: &Craft, sea: &Sea, others: &[&Craft]) {
     view.draw(&craft.scene, frame, area);
+    if view.parallax > 0.0 {
+        sea_in_parallax(frame, area, view, craft, sea, others);
+        return;
+    }
     let (cols, rows) = view.cells_for(area);
     let (x0, y0) = (view.center.x - cols / 2, view.center.y - rows / 2);
     let w = &craft.scene.world;
@@ -906,12 +910,55 @@ pub fn draw(frame: &mut Frame, area: Rect, view: &mut MapView, craft: &Craft, se
                 cell = Some(sea.look(p[0], p[1], 1.0));
             }
             let Some(c) = cell else { continue };
-            let px = area.x + if view.wide { sx * 2 } else { sx };
-            frame.set(px, area.y + sy, c);
-            if view.wide {
-                let c2 = if matches!(c.ch, '~' | '-' | '#' | '=' | '+') { c } else { Cell::new(' ', c.bg, c.bg) };
-                frame.set(px + 1, area.y + sy, c2);
+            put_outboard(frame, area, view.wide, sx, sy, c);
+        }
+    }
+}
+
+/// A cell of sea (or of another ship) in a view cell of `draw`, two characters when the view is wide.
+fn put_outboard(frame: &mut Frame, area: Rect, wide: bool, sx: i32, sy: i32, c: Cell) {
+    let px = area.x + if wide { sx * 2 } else { sx };
+    frame.set(px, area.y + sy, c);
+    if wide {
+        let c2 = if matches!(c.ch, '~' | '-' | '#' | '=' | '+') { c } else { Cell::new(' ', c.bg, c.bg) };
+        frame.set(px + 1, area.y + sy, c2);
+    }
+}
+
+/// `draw`'s sea and `others` for the parallax view. The sea lies at her waterline, so like any
+/// lower level it is drawn in toward the centre, and it covers only what is under it: her decks and
+/// whatever stands above the water stay in front.
+fn sea_in_parallax(frame: &mut Frame, area: Rect, view: &MapView, craft: &Craft, sea: &Sea, others: &[&Craft]) {
+    let (cols, rows) = view.cells_for(area);
+    let w = &craft.scene.world;
+    let z = view.center.z.clamp(0, w.d - 1);
+    let place = craft.placement();
+    // The sea's height over the floor looked at. From below the waterline the sea stays at that
+    // floor, a section through her, as the slice draws it.
+    let sea_h = (craft.waterline - z as f32).min(0.0);
+    let sea_z = (z + sea_h.floor() as i32).clamp(0, w.d - 1);
+    for sy in 0..rows {
+        for sx in 0..cols {
+            let Some(s) = view.shown(sx, sy) else { continue };
+            // Out of sight, a thing in view (a man overboard, wreckage) or anything above the water.
+            if matches!(s.met, Met::Unseen | Met::Thing) || (s.met != Met::Nothing && s.height > sea_h) {
+                continue;
             }
+            let Some((wx, wy)) = view.meets(sx, sy, sea_h) else { continue };
+            // Looking down into her: what is there is hers to draw.
+            let under = Pos::new(wx, wy, sea_z);
+            if craft.in_footprint(wx, wy) && (craft.in_hull(under) || w.tile(under) != Tile::Open) {
+                continue;
+            }
+            // Others alongside stand about as high as she does, so they are looked for at the floor
+            // looked at; the open sea at its own depth.
+            let at = |x: i32, y: i32| place.to_world([x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5]);
+            let p = at(wx, wy);
+            let mut c = others.iter().find_map(|o| o.top_look(at(s.floor.x, s.floor.y))).unwrap_or_else(|| sea.look(p[0], p[1], 1.0));
+            if view.cursor == Some(s.floor) {
+                c = Cell::new(if c.ch == ' ' { 'X' } else { c.ch }, Rgb::BLACK, Rgb(240, 210, 60));
+            }
+            put_outboard(frame, area, view.wide, sx, sy, c);
         }
     }
 }
