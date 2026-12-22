@@ -156,7 +156,7 @@ Test files are in `tests/`. Sim files are in `src/sim/`.
 |---|---|---|---|
 | Walls soak up sound by material (wood 22 dB, stone 50, capped at 60 per line) | tested-pass | sound.rs `wall_loss`, material.rs `sound_loss` | sound.rs `a_shout_is_heard_through_one_wooden_wall_but_not_four_stone_ones` |
 | A closed door takes 18 dB off, an open one nothing | tested-pass | sound.rs `wall_loss`, things.rs `sound_loss` | sound.rs `closing_a_door_between_two_rooms_drops_the_level_by_at_least_15_db` |
-| Rain and wind lift the noise floor outdoors, muffled indoors | tested-pass | sound.rs `Noise` | sound.rs `rain_drowns_a_whisper_outdoors_but_not_indoors`; interactions3.rs `wind_lifts_the_noise_floor_in_the_open_and_less_indoors` |
+| Rain and wind lift the noise floor outdoors, muffled indoors | tested-pass | sound.rs `Noise` | sound.rs `rain_drowns_a_whisper_outdoors_but_not_indoors`, `a_full_storm_outdoors_reads_about_60_db`; interactions3.rs `wind_lifts_the_noise_floor_in_the_open_and_less_indoors` |
 | Burning cells lift the floor; a new fire makes a sound | tested-pass | sound.rs `Noise`, scene.rs `tick` | sound.rs `a_fire_starting_is_heard_and_burning_lifts_the_floor` |
 | Flowing water (`flow_x/flow_y`) lifts the floor | tested-pass | sound.rs `Noise` | interactions3.rs `flowing_water_lifts_the_noise_floor_and_still_water_does_not` (flow set by hand; a real weir not run) |
 | A blast makes a sound of `100 + 20 log10(power)` dB | tested-pass | scene.rs `tick`, sound.rs `blast_db` | interactions3.rs `a_shell_bursting_makes_a_blast_sound_of_100_plus_20_log_power` |

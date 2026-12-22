@@ -313,9 +313,10 @@ cells on the straight line (the same sampling as `projectile::shielding`), cappe
 **Round corners.** When the straight line crosses a wall, also run a small Dijkstra from the source through open cells
 and open doors (cost 1 dB per cell plus 6 dB per turn through an opening, budget 2048 cells, radius 32 m) and take the
 better of the two. Indoors this is what carries a scream down a corridor; outdoors the straight line is enough.
-**Noise floor.** One number per chunk column per tick, from things already simulated: rain on open sky (+0 to 20 dB),
-wind speed (+0 to 25 dB), flowing water from `flow_x/flow_y` (+0 to 30 dB beside a weir), burning cells (+10 to 30 dB).
-Quiet night indoors about 25 dB; a storm outside 60. So rain hides footsteps and a whisper is lost by a waterfall.
+**Noise floor.** One number per chunk column per tick, from things already simulated: rain on open sky (+0 to 25 dB),
+wind speed (+0 to 34 dB), flowing water from `flow_x/flow_y` (+0 to 30 dB beside a weir), burning cells (+10 to 30 dB).
+Quiet night indoors about 25 dB; a storm outside 60 (39 under cover). So rain hides footsteps and a whisper is lost by
+a waterfall.
 **Typical levels.** Whisper 30, speech 60, shout 80, scream 90, footstep 20 to 45 by mass and floor (sand quiet, wood
 loud), sword on shield 95, collapse 100, musket 140, cannon 160, blast `100 + 20 log10(power)`.
 **Cost.** A shout outdoors to 30 listeners: 30 line walks of under 100 cells, a few microseconds each. The round-corner

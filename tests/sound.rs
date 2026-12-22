@@ -93,9 +93,21 @@ fn rain_drowns_a_whisper_outdoors_but_not_indoors() {
     s.tick();
     assert!(s.world.open_sky[s.world.index(out_at).unwrap()] && !s.world.open_sky[s.world.index(in_at).unwrap()]);
     let (outside, inside) = (s.noise.floor(&s.world, out_at), s.noise.floor(&s.world, in_at));
-    assert!(outside > inside + 15.0, "rain lifted the floor to {outside} dB outside and {inside} dB inside");
+    // At 3 m the whisper is about 20.4 dB. A person needs floor - 10: 20 indoors (heard), 40 outdoors (lost).
+    assert!((outside - 50.0).abs() < 0.1 && (inside - 30.0).abs() < 0.1, "rain lifted the floor to {outside} dB outside and {inside} dB inside");
     assert!(!whisper(&mut s, out_from, out_at), "a whisper at 3 m was heard outdoors in a downpour");
     assert!(whisper(&mut s, in_from, in_at), "a whisper at 3 m was lost indoors while it rained");
+}
+
+#[test]
+fn a_full_storm_outdoors_reads_about_60_db() {
+    let mut s = field(24);
+    s.weather.rain = 1.0;
+    s.weather.set_wind(sound::WIND_FULL, 0.0);
+    s.weather.gustiness = 0.0; // a steady full wind, not one gusting round it
+    s.tick();
+    let storm = s.noise.floor(&s.world, Pos::new(4, 5, 1));
+    assert!((58.0..=62.0).contains(&storm), "a full storm outdoors reads {storm} dB");
 }
 
 #[test]

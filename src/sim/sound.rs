@@ -469,9 +469,11 @@ impl Router {
 /// The background level with nothing going on: a quiet night indoors.
 pub const QUIET: f32 = 25.0;
 /// How much a downpour (`World::rain` = 1) lifts the floor under open sky.
-pub const RAIN_LIFT: f32 = 20.0;
+/// Low enough that, less [`SHELTER`], a whisper at 3 m still carries indoors.
+pub const RAIN_LIFT: f32 = 25.0;
 /// How much the wind lifts it under open sky, reached at [`WIND_FULL`] m/s.
-pub const WIND_LIFT: f32 = 25.0;
+/// With a downpour too, a full storm reads about 60 dB (39 under cover).
+pub const WIND_LIFT: f32 = 34.0;
 pub const WIND_FULL: f32 = 25.0;
 /// Most that flowing water lifts it (beside a weir).
 pub const WATER_LIFT: f32 = 30.0;
