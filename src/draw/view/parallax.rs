@@ -397,9 +397,13 @@ impl MapView {
                         } else {
                             look = self.terrain(world, things, x, y, zz, tick, look);
                             stain(scene, at, &mut look);
-                            // A wall met at its foot is lit as a wall, from the open cells beside
-                            // it: inside it there is no light at all.
-                            look.face = world.tile[i].is_wall();
+                            // A wall met at its foot is its face turned to the camera: shaded as
+                            // a side, and lit from the open cells beside it (inside it there is
+                            // no light at all).
+                            if world.tile[i].is_wall() {
+                                look.fg = look.fg.scale(0.55);
+                                look.face = true;
+                            }
                         }
                     }
                 }
