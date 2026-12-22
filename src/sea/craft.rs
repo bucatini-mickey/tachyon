@@ -928,7 +928,7 @@ fn put_outboard(frame: &mut Frame, area: Rect, wide: bool, sx: i32, sy: i32, c: 
 /// `draw`'s sea and `others` for the parallax view. The sea lies at her waterline, so like any
 /// lower level it is drawn in toward the centre, and it covers only what is under it: her decks and
 /// whatever stands above the water stay in front.
-fn sea_in_parallax(frame: &mut Frame, area: Rect, view: &MapView, craft: &Craft, sea: &Sea, others: &[&Craft]) {
+fn sea_in_parallax(frame: &mut Frame, area: Rect, view: &mut MapView, craft: &Craft, sea: &Sea, others: &[&Craft]) {
     let (cols, rows) = view.cells_for(area);
     let w = &craft.scene.world;
     let z = view.center.z.clamp(0, w.d - 1);
@@ -940,14 +940,24 @@ fn sea_in_parallax(frame: &mut Frame, area: Rect, view: &MapView, craft: &Craft,
     for sy in 0..rows {
         for sx in 0..cols {
             let Some(s) = view.shown(sx, sy) else { continue };
-            // Out of sight, a thing in view (a man overboard, wreckage) or anything above the water.
-            if matches!(s.met, Met::Unseen | Met::Thing) || (s.met != Met::Nothing && s.height > sea_h) {
+            // Her cells: in her hull at that level, or some part of her standing there. The sea in
+            // her grid beside her is not hers: it is painted with the rest of the sea.
+            let hers = |p: Pos| craft.in_footprint(p.x, p.y) && (craft.in_hull(p) || w.tile(p) != Tile::Open);
+            let kept = match s.met {
+                // A thing in view (a man overboard, wreckage).
+                Met::Thing => true,
+                // Her own planks out of sight stay dark; the sea does not (as in the slice).
+                Met::Unseen => hers(s.floor),
+                Met::Nothing => false,
+                // Anything of hers above the water.
+                Met::Top | Met::Side | Met::Ground => s.height > sea_h && hers(s.at),
+            };
+            if kept {
                 continue;
             }
             let Some((wx, wy)) = view.meets(sx, sy, sea_h) else { continue };
             // Looking down into her: what is there is hers to draw.
-            let under = Pos::new(wx, wy, sea_z);
-            if craft.in_footprint(wx, wy) && (craft.in_hull(under) || w.tile(under) != Tile::Open) {
+            if hers(Pos::new(wx, wy, sea_z)) {
                 continue;
             }
             // Others alongside stand about as high as she does, so they are looked for at the floor
@@ -959,6 +969,7 @@ fn sea_in_parallax(frame: &mut Frame, area: Rect, view: &MapView, craft: &Craft,
                 c = Cell::new(if c.ch == ' ' { 'X' } else { c.ch }, Rgb::BLACK, Rgb(240, 210, 60));
             }
             put_outboard(frame, area, view.wide, sx, sy, c);
+            view.painted_over(sx, sy);
         }
     }
 }

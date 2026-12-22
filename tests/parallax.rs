@@ -331,6 +331,82 @@ fn the_sea_lies_under_her_in_parallax() {
     assert!(under < 0.0);
     let far = view.meets(39, 20, under).unwrap().0;
     assert!(far > view.meets(39, 20, 0.0).unwrap().0, "not drawn in: {far}");
+    // At sea, water stands in her grid beside her, and a wave puts it above her mean waterline:
+    // it is painted as sea all the same, never as water lying about on a lower level.
+    let mut c = hulk();
+    let water = c.scene.world.mats.id("water");
+    for y in 1..35 {
+        for x in [1, 2, 15, 16] {
+            let i = c.scene.world.idx(x, y, 4);
+            c.scene.world.fluid[i] = 12;
+            c.scene.world.fluid_mat[i] = water;
+        }
+    }
+    let mut view = MapView::new();
+    view.center = Pos::new(9, 18, 5);
+    view.parallax = 0.09;
+    view.lighting = false;
+    let mut f = Frame::new(41, 41);
+    let area = f.rect();
+    craft::draw(&mut f, area, &mut view, &c, &sea, &[]);
+    // The same view without the sea shows what the rays met: that water among it.
+    let (mut alone, mut under) = (MapView::new(), Frame::new(41, 41));
+    alone.center = view.center;
+    alone.parallax = 0.09;
+    alone.lighting = false;
+    alone.draw(&c.scene, &mut under, area);
+    let mut water_met = 0;
+    for sy in 0..41 {
+        for sx in 0..41 {
+            let (met, cell) = (alone.shown(sx, sy).unwrap(), f.get(sx, sy));
+            assert!(!cell.ch.is_ascii_digit(), "({sx},{sy}): {cell:?}");
+            if met.at.z == 4 && !c.in_footprint(met.at.x, met.at.y) && met.met != Met::Nothing {
+                water_met += 1;
+                assert!(cell.bg.2 > cell.bg.0 + 20, "not sea at ({sx},{sy}): {cell:?}");
+                // ...and the view no longer says it shows that water.
+                assert_eq!((view.shown(sx, sy).unwrap().met, view.shown(sx, sy).unwrap().at), (Met::Nothing, met.floor));
+            }
+        }
+    }
+    assert!(water_met > 20, "only {water_met} rays met the water beside her");
+    let draw = |k: f32, cursor: Option<Pos>| {
+        let mut view = MapView::new();
+        view.center = Pos::new(9, 18, 5);
+        view.parallax = k;
+        view.lighting = false;
+        view.cursor = cursor;
+        let mut f = Frame::new(41, 41);
+        let area = f.rect();
+        craft::draw(&mut f, area, &mut view, &c, &sea, &[]);
+        (view, f)
+    };
+    // Seen from her deck, the sea beside her is painted even where her rail hides it, as the slice
+    // paints it: no black holes in the water.
+    let mut view = MapView::new();
+    view.center = Pos::new(9, 18, 5);
+    view.parallax = 0.09;
+    view.lighting = false;
+    view.observer = Some(Pos::new(9, 18, 5));
+    let mut f = Frame::new(41, 41);
+    let area = f.rect();
+    craft::draw(&mut f, area, &mut view, &c, &sea, &[]);
+    let (mut alone, mut under) = (MapView::new(), Frame::new(41, 41));
+    alone.center = view.center;
+    alone.parallax = 0.09;
+    alone.lighting = false;
+    alone.observer = view.observer;
+    alone.draw(&c.scene, &mut under, area);
+    let mut hidden = 0;
+    for sy in 0..41 {
+        for sx in 0..41 {
+            let s = alone.shown(sx, sy).unwrap();
+            if !c.in_footprint(s.floor.x, s.floor.y) && s.met == Met::Unseen {
+                hidden += 1;
+                assert_ne!(f.get(sx, sy).bg, Rgb::BLACK, "a hole in the sea at ({sx},{sy})");
+            }
+        }
+    }
+    assert!(hidden > 20, "only {hidden} cells of sea out of sight");
     // The cursor shows over the sea, so it can be seen while looking about.
     let (view, f) = draw(0.09, Some(Pos::new(28, 18, 5)));
     let s = screen(28, 18);

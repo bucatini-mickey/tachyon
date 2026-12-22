@@ -152,6 +152,17 @@ impl MapView {
         Some((l.cols / 2 + ((x - l.cam[0]) / s).round() as i32, l.rows / 2 + ((y - l.cam[1]) / s).round() as i32))
     }
 
+    /// Something drawn after the view (the sea under a ship) has covered cell (sx, sy): what the
+    /// view showed there is no longer to be seen.
+    pub(crate) fn painted_over(&mut self, sx: i32, sy: i32) {
+        let Some(l) = self.lens else { return };
+        if sx >= 0 && sy >= 0 && sx < l.cols && sy < l.rows {
+            if let Some(s) = self.shown.get_mut((sy * l.cols + sx) as usize) {
+                *s = Shown { floor: s.floor, at: s.floor, height: 0.0, met: Met::Nothing };
+            }
+        }
+    }
+
     /// How far out the lowest level drawn is sampled, as a factor of the screen offset.
     pub(super) fn parallax_reach(&self) -> f32 {
         1.0 / (1.0 - self.parallax * (self.depth.max(0) as f32 + 1.0)).max(0.3)
