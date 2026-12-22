@@ -16,12 +16,18 @@
 //! rest is black. Lighting multiplies sky light (scaled by the time of day)
 //! and coloured dynamic light into every colour.
 //!
+//! With `parallax` above zero the view becomes terminal parallax instead
+//! (see `parallax.rs`): levels above and below are drawn too, scaled by
+//! height about a camera that glides after the centre.
+//!
 //! Backgrounds are kept for what they mean, classic-roguelike style: floors
 //! and walls are coloured glyphs on black, and only liquid, fire, gas, blood,
 //! items on furniture, highlights and overlays colour a cell's background.
 
 pub mod fov;
 pub mod inspect;
+mod parallax;
+pub use parallax::PARALLAX_UP;
 
 use crate::color::{ramp, Rgb};
 use crate::frame::{Cell, Frame};
@@ -126,6 +132,13 @@ pub struct MapView {
     pub cursor: Option<Pos>,
     /// Cells to highlight (an aiming line, a selected area).
     pub marks: Vec<Pos>,
+    /// Terminal parallax: how much each level of height scales the view
+    /// (0 is the plain slice; 0.05 is the lab's "low", 0.09 "mid").
+    pub parallax: f32,
+    /// With parallax, the camera eases after `center` rather than jumping.
+    pub glide: bool,
+    cam: Option<[f32; 3]>,
+    pstamp: Vec<Stamp>,
     fov: FovMap,
     /// Sight on the open levels above the observer's head (1, 2, ...).
     fov_up: Vec<FovMap>,
@@ -156,6 +169,10 @@ impl MapView {
             sight_radius: 40,
             cursor: None,
             marks: Vec::new(),
+            parallax: 0.0,
+            glide: true,
+            cam: None,
+            pstamp: Vec::new(),
             fov: FovMap::new(),
             fov_up: Vec::new(),
             up_open: 0,
@@ -279,15 +296,26 @@ impl MapView {
 
         // Dynamic light for the region (recomputed once per tick or on camera move).
         if self.lighting {
-            let m = 18;
+            // Parallax samples lower levels further out and draws a few levels up.
+            let (m, up) = if self.parallax > 0.0 {
+                (18.max((cols.max(rows) as f32 * 0.5 * (self.parallax_reach() - 1.0)).ceil() as i32 + 6), PARALLAX_UP.max(self.up_depth))
+            } else {
+                (18, self.up_depth.max(1))
+            };
             let key = (tick, x0, y0, z, cols, rows);
             if self.light_key != Some(key) {
-                let (lx0, ly0, lz0, lx1, ly1, lz1) = (x0 - m, y0 - m, z - depth - 1, x0 + cols + m, y0 + rows + m, z + self.up_depth.max(1) + 1);
+                let (lx0, ly0, lz0, lx1, ly1, lz1) = (x0 - m, y0 - m, z - depth - 1, x0 + cols + m, y0 + rows + m, z + up + 1);
                 gather_sources(world, things, lx0, ly0, lz0, lx1, ly1, lz1, tick, &mut self.sources);
                 self.light.compute(world, lx0, ly0, lz0, lx1, ly1, lz1, &self.sources);
                 self.light_key = Some(key);
             }
         }
+
+        if self.parallax > 0.0 {
+            self.draw_parallax(scene, frame, area, cols, rows, z, day, tick);
+            return;
+        }
+        self.cam = None;
 
         // Stamp things into a per-cell, per-level buffer: the top one wins.
         let levels = (depth + 1) as usize;
