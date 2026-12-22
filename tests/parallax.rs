@@ -410,3 +410,30 @@ fn the_sea_out_of_sight_is_painted_too() {
     }
     assert!(hidden > 20, "only {hidden} cells of sea out of sight");
 }
+
+#[test]
+fn a_wall_met_at_its_foot_is_lit_as_a_wall() {
+    // A low wall far south of the middle: there the rays pass over its top and its face and meet
+    // it at the floor. It is a wall all the same, and lit like one.
+    let mut s = scene();
+    let granite = s.world.mats.id("granite");
+    for x in 26..41 {
+        s.world.set_tile(Pos::new(x, 24, 1), Tile::Wall, granite);
+    }
+    s.tick();
+    let mut view = MapView::new();
+    view.center = CENTER;
+    view.parallax = 0.09;
+    let mut f = Frame::new(41, 31);
+    let area = f.rect();
+    view.draw(&s, &mut f, area);
+    let met: Vec<(i32, i32)> = (0..31)
+        .flat_map(|sy| (0..41).map(move |sx| (sx, sy)))
+        .filter(|&(sx, sy)| view.shown(sx, sy).is_some_and(|c| c.met == Met::Ground && c.at.y == 24 && s.world.tile(c.at) == Tile::Wall))
+        .collect();
+    assert!(met.len() > 10, "{}", met.len());
+    for (sx, sy) in met {
+        let c = f.get(sx, sy);
+        assert!(c.fg.luma() > 40.0, "({sx},{sy}) is in the dark: {c:?}");
+    }
+}

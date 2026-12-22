@@ -387,7 +387,7 @@ impl MapView {
                     }
                     // (The ground: a ray that met nothing went another way above.)
                     Met::Ground | Met::Nothing | Met::Unseen => {
-                        if world.fire[i] > 0 && v {
+                        if world.fire[i] > 0 && v && !world.tile[i].is_wall() {
                             let hh = hash3(x, y, zz, (tick / 2) as u32);
                             let flames = [Rgb(255, 232, 100), Rgb(255, 150, 40), Rgb(232, 72, 20)];
                             look.fg = flames[(hh % 3) as usize];
@@ -397,11 +397,14 @@ impl MapView {
                         } else {
                             look = self.terrain(world, things, x, y, zz, tick, look);
                             stain(scene, at, &mut look);
+                            // A wall met at its foot is lit as a wall, from the open cells beside
+                            // it: inside it there is no light at all.
+                            look.face = world.tile[i].is_wall();
                         }
                     }
                 }
                 // A burning wall keeps its shape and takes the colours of the flames.
-                if matches!(h.kind, Met::Top | Met::Side) && world.fire[i] > 0 && v {
+                if h.kind != Met::Thing && world.tile[i].is_wall() && world.fire[i] > 0 && v {
                     let hh = hash3(x, y, zz, (tick / 2) as u32);
                     look.fg = [Rgb(255, 232, 100), Rgb(255, 150, 40), Rgb(232, 72, 20)][(hh % 3) as usize];
                     look.bg = Rgb(96, 22, 0);
