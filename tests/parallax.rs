@@ -294,33 +294,63 @@ fn hulk() -> Craft {
     Craft::new("Hulk", scene, spec, 500.0, 500.0, 0.0)
 }
 
+/// The hulk as she is at sea: water standing in her grid beside her, put by a wave above her mean
+/// waterline.
+fn wet_hulk() -> Craft {
+    let mut c = hulk();
+    let water = c.scene.world.mats.id("water");
+    for y in 1..35 {
+        for x in [1, 2, 15, 16] {
+            let i = c.scene.world.idx(x, y, 4);
+            c.scene.world.fluid[i] = 12;
+            c.scene.world.fluid_mat[i] = water;
+        }
+    }
+    c
+}
+
+/// `craft::draw` of the hulk from above her deck (level 5) in a 41 x 41 frame.
+fn at_sea(c: &Craft, observer: Option<Pos>, cursor: Option<Pos>) -> (MapView, Frame) {
+    let sea = Sea::new(64, 64, SeaSettings { tide_range: 0.0, ..Default::default() }, |_, _| 40.0);
+    let mut view = MapView::new();
+    view.center = Pos::new(9, 18, 5);
+    view.parallax = 0.09;
+    view.lighting = false;
+    view.observer = observer;
+    view.cursor = cursor;
+    let mut f = Frame::new(41, 41);
+    let area = f.rect();
+    craft::draw(&mut f, area, &mut view, c, &sea, &[]);
+    (view, f)
+}
+
+/// The same view without the sea: what the rays met.
+fn without_the_sea(c: &Craft, observer: Option<Pos>) -> (MapView, Frame) {
+    let mut view = MapView::new();
+    view.center = Pos::new(9, 18, 5);
+    view.parallax = 0.09;
+    view.lighting = false;
+    view.observer = observer;
+    let mut f = Frame::new(41, 41);
+    let area = f.rect();
+    view.draw(&c.scene, &mut f, area);
+    (view, f)
+}
+
+/// The view cell over grid column (x, y) on the level looked at.
+fn over(x: i32, y: i32) -> (i32, i32) {
+    (x + 11, y + 2)
+}
+
 #[test]
 fn the_sea_lies_under_her_in_parallax() {
     let c = hulk();
-    let sea = Sea::new(64, 64, SeaSettings { tide_range: 0.0, ..Default::default() }, |_, _| 40.0);
-    let draw = |k: f32, cursor: Option<Pos>| {
-        let mut view = MapView::new();
-        view.center = Pos::new(9, 18, 5);
-        view.parallax = k;
-        view.lighting = false;
-        view.cursor = cursor;
-        let mut f = Frame::new(41, 41);
-        let area = f.rect();
-        craft::draw(&mut f, area, &mut view, &c, &sea, &[]);
-        (view, f)
-    };
-    let (view, par) = draw(0.09, None);
-    let (mut alone, mut flat) = (MapView::new(), Frame::new(41, 41));
-    alone.center = view.center;
-    alone.parallax = 0.09;
-    alone.lighting = false;
-    let area = flat.rect();
-    alone.draw(&c.scene, &mut flat, area);
+    let (view, par) = at_sea(&c, None, None);
+    let (_, flat) = without_the_sea(&c, None);
     // Her deck is hers: nothing of the sea is painted on it, from rail to rail and stem to stern.
-    let screen = |x: i32, y: i32| (x - (view.center.x - 20), y - (view.center.y - 20));
     for y in 4..32 {
         for x in 4..14 {
-            let (sx, sy) = screen(x, y);
+            let (sx, sy) = over(x, y);
             assert_eq!(par.get(sx, sy), flat.get(sx, sy), "sea over her deck at ({x}, {y})");
         }
     }
@@ -331,30 +361,18 @@ fn the_sea_lies_under_her_in_parallax() {
     assert!(under < 0.0);
     let far = view.meets(39, 20, under).unwrap().0;
     assert!(far > view.meets(39, 20, 0.0).unwrap().0, "not drawn in: {far}");
-    // At sea, water stands in her grid beside her, and a wave puts it above her mean waterline:
-    // it is painted as sea all the same, never as water lying about on a lower level.
-    let mut c = hulk();
-    let water = c.scene.world.mats.id("water");
-    for y in 1..35 {
-        for x in [1, 2, 15, 16] {
-            let i = c.scene.world.idx(x, y, 4);
-            c.scene.world.fluid[i] = 12;
-            c.scene.world.fluid_mat[i] = water;
-        }
-    }
-    let mut view = MapView::new();
-    view.center = Pos::new(9, 18, 5);
-    view.parallax = 0.09;
-    view.lighting = false;
-    let mut f = Frame::new(41, 41);
-    let area = f.rect();
-    craft::draw(&mut f, area, &mut view, &c, &sea, &[]);
-    // The same view without the sea shows what the rays met: that water among it.
-    let (mut alone, mut under) = (MapView::new(), Frame::new(41, 41));
-    alone.center = view.center;
-    alone.parallax = 0.09;
-    alone.lighting = false;
-    alone.draw(&c.scene, &mut under, area);
+    // The cursor shows over the sea, so it can be seen while looking about.
+    let (view, f) = at_sea(&c, None, Some(Pos::new(28, 18, 5)));
+    let (sx, sy) = over(28, 18);
+    assert_eq!(f.get(sx, sy).bg, Rgb(240, 210, 60), "{:?}", view.shown(sx, sy));
+}
+
+#[test]
+fn water_in_her_grid_beside_her_is_painted_as_sea() {
+    // It is painted as sea all the same, never as water lying about on a lower level.
+    let c = wet_hulk();
+    let (view, f) = at_sea(&c, None, None);
+    let (alone, _) = without_the_sea(&c, None);
     let mut water_met = 0;
     for sy in 0..41 {
         for sx in 0..41 {
@@ -364,38 +382,22 @@ fn the_sea_lies_under_her_in_parallax() {
                 water_met += 1;
                 assert!(cell.bg.2 > cell.bg.0 + 20, "not sea at ({sx},{sy}): {cell:?}");
                 // ...and the view no longer says it shows that water.
-                assert_eq!((view.shown(sx, sy).unwrap().met, view.shown(sx, sy).unwrap().at), (Met::Nothing, met.floor));
+                let now = view.shown(sx, sy).unwrap();
+                assert_eq!((now.met, now.at), (Met::Nothing, met.floor));
             }
         }
     }
     assert!(water_met > 20, "only {water_met} rays met the water beside her");
-    let draw = |k: f32, cursor: Option<Pos>| {
-        let mut view = MapView::new();
-        view.center = Pos::new(9, 18, 5);
-        view.parallax = k;
-        view.lighting = false;
-        view.cursor = cursor;
-        let mut f = Frame::new(41, 41);
-        let area = f.rect();
-        craft::draw(&mut f, area, &mut view, &c, &sea, &[]);
-        (view, f)
-    };
+}
+
+#[test]
+fn the_sea_out_of_sight_is_painted_too() {
     // Seen from her deck, the sea beside her is painted even where her rail hides it, as the slice
     // paints it: no black holes in the water.
-    let mut view = MapView::new();
-    view.center = Pos::new(9, 18, 5);
-    view.parallax = 0.09;
-    view.lighting = false;
-    view.observer = Some(Pos::new(9, 18, 5));
-    let mut f = Frame::new(41, 41);
-    let area = f.rect();
-    craft::draw(&mut f, area, &mut view, &c, &sea, &[]);
-    let (mut alone, mut under) = (MapView::new(), Frame::new(41, 41));
-    alone.center = view.center;
-    alone.parallax = 0.09;
-    alone.lighting = false;
-    alone.observer = view.observer;
-    alone.draw(&c.scene, &mut under, area);
+    let c = wet_hulk();
+    let eyes = Some(Pos::new(9, 18, 5));
+    let (_, f) = at_sea(&c, eyes, None);
+    let (alone, _) = without_the_sea(&c, eyes);
     let mut hidden = 0;
     for sy in 0..41 {
         for sx in 0..41 {
@@ -407,8 +409,4 @@ fn the_sea_lies_under_her_in_parallax() {
         }
     }
     assert!(hidden > 20, "only {hidden} cells of sea out of sight");
-    // The cursor shows over the sea, so it can be seen while looking about.
-    let (view, f) = draw(0.09, Some(Pos::new(28, 18, 5)));
-    let s = screen(28, 18);
-    assert_eq!(f.get(s.0, s.1).bg, Rgb(240, 210, 60), "{:?}", view.shown(s.0, s.1));
 }
