@@ -9,7 +9,8 @@
 //!
 //! Three keys work in every game: Ctrl+L repaints, Ctrl+T cycles the colour
 //! scheme and Ctrl+G switches between pure ASCII and extended glyphs (see
-//! [`crate::display`]).
+//! [`crate::display`]). Ctrl+C quits, unless the game says otherwise
+//! ([`Game::on_interrupt`]).
 
 use crate::display::{Charset, Display};
 use crate::frame::Frame;
@@ -51,6 +52,11 @@ pub trait Game {
     fn on_key(&mut self, key: KeyEvent) -> Flow;
     /// A key was released (only on backends that report it).
     fn on_key_up(&mut self, _key: Key) {}
+    /// Ctrl+C was pressed. `Flow::Quit` (the default) ends the program; a tool with unsaved work
+    /// can ask first and answer `Flow::Continue`.
+    fn on_interrupt(&mut self) -> Flow {
+        Flow::Quit
+    }
     /// A click, drag, move or scroll.
     fn on_mouse(&mut self, _m: MouseEvent) -> Flow {
         Flow::Continue
@@ -93,7 +99,10 @@ pub fn run<G: Game>(game: &mut G, max_fps: u32) -> io::Result<()> {
             match ev {
                 Some(Event::Key(k)) => {
                     if k.ctrl && k.key == Key::Char('c') {
-                        return Ok(());
+                        if game.on_interrupt() == Flow::Quit {
+                            return Ok(());
+                        }
+                        continue;
                     }
                     if k.ctrl && k.key == Key::Char('l') {
                         // Repaint everything (the classic terminal shortcut).

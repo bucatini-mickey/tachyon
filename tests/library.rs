@@ -439,3 +439,24 @@ fn two_parts_are_the_same_plan_whatever_order_their_sockets_were_added_in() {
     b.sockets[0].tag = "other".into();
     assert!(!a.same_as(&b));
 }
+
+#[test]
+fn more_kinds_of_cell_than_ascii_has_characters_stay_apart() {
+    // Before: past about 90 kinds, two shared '?' and loaded back as the same cell.
+    let mut p = Part::new("many", 20, 12, 1);
+    for i in 0..240 {
+        p.bp.cells[i] = Some(tachyon::blueprint::BpCell { tile: tachyon::tile::Tile::Wall, mat: format!("stone {i}"), things: vec![] });
+    }
+    let back = Part::from_text(&p.text()).unwrap();
+    assert_eq!(back.bp, p.bp);
+    assert_eq!(back.text(), p.text());
+}
+
+#[test]
+fn a_comma_in_the_name_of_a_thing_is_refused() {
+    use tachyon::library::check_thing_name;
+    // A part lists the things in a cell with commas between them.
+    assert!(check_thing_name("table, small").is_err());
+    assert!(check_thing_name("small table").is_ok());
+    assert!(check_name("stone, dressed").is_ok(), "a material's name is the rest of its line");
+}

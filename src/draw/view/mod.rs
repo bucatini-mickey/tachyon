@@ -590,7 +590,7 @@ impl MapView {
             l.fg = m.fg;
             l.bg = Rgb::BLACK;
             match m.style {
-                WallStyle::Solid => {
+                WallStyle::Solid | WallStyle::Built => {
                     l.ch = m.wall_glyph;
                     l.ch2 = m.wall_glyph;
                 }
@@ -599,7 +599,7 @@ impl MapView {
                         let q = Pos::new(x + dx, y + dy, z);
                         match world.index(q) {
                             Some(j) => {
-                                (world.tile[j].is_wall() && world.mats.get(world.mat[j]).style != WallStyle::Solid)
+                                (world.tile[j].is_wall() && matches!(world.mats.get(world.mat[j]).style, WallStyle::Lines | WallStyle::DoubleLines))
                                     || things.door_at(q).is_some()
                             }
                             None => false,

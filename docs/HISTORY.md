@@ -57,6 +57,14 @@ Dated notes from the build sessions, moved out of CLAUDE.md on 2026-10-11 (paths
 - Not yet done: playing it interactively in Windows Terminal (only headless snapshots so far), and tuning light falloff.
 - `snaps/` (gitignored) holds rendered snapshots. `../.claude/lum.js <file.html>` prints a brightness map of one, a quick way to check lighting without a browser.
 
+- 2026-12-19 to 23: the Tokamak became an editor (tach-040).
+  - Engine: part templates (role, tags, weight), joins, assemblies (`make/assembly`, `.tasm`), `make/templates` for generators, and the glyph catalogue (`draw/glyphs`, all of CP437, searchable by name and by what an author would call it).
+  - `make/place`: atlas features `bp:<part>` / `asm:<assembly>` (turn and mirror in the label) built into a generated area; `Generated::ground` / `ground_at`.
+  - `WallStyle::Built` (a built wall draws its own glyph; `Solid` walls are natural ground, which `MapView` looks past to the surface above). `Game::on_interrupt` lets a tool ask before Ctrl+C quits. `Blueprint::to_text` no longer gives two cell kinds the same key past about 90 kinds.
+  - Editor: Assembly, World and Assets tabs; a look dialog for glyphs and colours; forms for what a part is for and its size; copy and paste in parts; art resize.
+  - Safety: overwrite asks and keeps `backup/`; unsaved work copied to `recovery/` and offered back; library renames are applied to every part at once (one undo step); parts renamed as files are renamed in assemblies and worlds.
+  - Checked headless (`examples/tokamak/flows.rs`, random input) and by driving the built program under a Windows pseudo-console; not yet used by a person in Windows Terminal.
+
 ## Roadmap ideas (not started)
 (The sea, ships and liquid pressure above are now done.) Streaming chunks for huge worlds (a world map plus a loaded local area), data files for materials and kinds, things (furniture, items) catching fire and burning, creature health/damage from blasts and fire, creatures that perceive light (darkness hides), a WASM/canvas backend, and turn- or time-based actions for creatures.
 

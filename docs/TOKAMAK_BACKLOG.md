@@ -1,5 +1,11 @@
 # Tokamak usability backlog (tach-004)
 
+**State after tach-040 (23 Dec).** Done: 1, 2, 3, 5, 6, 9 to 13, 15, 16, 19, 20, 22, 28, 29; most of 4 (copy, cut,
+paste, turn and mirror a whole part; no line tool, no rotating a selection), 18 (list, jump, tag editing; sockets are not
+mirrored), 23 (resize; no select or import) and 24 (glyph search and colour picker; no sorting). Open: 7 (each Space is
+its own undo step), 8 (`tokamak/` is still untracked), 14 (Ctrl+N and Ctrl+O from the Library act on parts), 17, 21 (no
+view of the level above), 25, 26, 27 (projects are found from the current folder). The text below is the old review.
+
 Read-only review of `examples/tokamak/main.rs` (1889 lines), `tokamak.bat`, `tokamak/` and CLAUDE.md. No code changed.
 `cargo test --release --example tokamak`: all 10 tests pass (builds in about 9 s). I did not run the UI itself, so items marked (unverified) come from reading the code only.
 

@@ -244,17 +244,85 @@ pub fn describe(c: char) -> String {
     }
 }
 
-/// The glyphs whose name has every word of `query` in it (case ignored), in catalogue order.
+/// Other words for a glyph: what an author is likely to be looking for when they reach for it
+/// (`tree` finds the club, `water` the waves). Plain English, nothing about any one game.
+pub fn aliases(c: char) -> &'static str {
+    match c {
+        '☺' => "person face man npc player",
+        '☻' => "person face enemy",
+        '♥' => "love life health",
+        '♦' => "gem jewel",
+        '♣' => "tree bush clover forest",
+        '♠' => "tree plant",
+        '•' => "item pebble dot",
+        '○' => "ring hole well",
+        '♂' => "man",
+        '♀' => "woman",
+        '♪' | '♫' => "music bell song",
+        '☼' => "light lamp fire star",
+        '⌂' => "home hut building",
+        '▲' => "mountain hill roof fire north",
+        '▼' => "south",
+        '►' => "east",
+        '◄' => "west",
+        '█' => "wall solid stone",
+        '▓' => "rock dense wall",
+        '▒' => "soil earth rubble",
+        '░' => "sand dust smoke fog",
+        '■' => "box crate block chest",
+        '≈' => "water sea river liquid",
+        '~' => "water wave",
+        '"' => "grass plant reeds",
+        ',' => "grass ground floor",
+        '.' => "floor ground",
+        '#' => "wall fence grate",
+        '&' => "tree rope knot",
+        '*' => "snow spark sparkle",
+        '^' => "hill mountain spike trap fire ramp",
+        '∩' => "door gate cave",
+        '+' => "door grave",
+        '|' => "pole mast post",
+        '=' => "bridge plank chest",
+        '≡' => "shelf ladder stairs books",
+        'π' => "table",
+        '╥' => "chair",
+        'Θ' => "bed wheel shield",
+        'Ω' => "brazier bell",
+        'ö' => "barrel cask",
+        '¡' => "torch candle",
+        '╤' => "altar",
+        '═' => "bench pew beam rail",
+        '▬' => "coffin log ingot",
+        'Ä' => "statue",
+        'ψ' => "reeds marsh trident",
+        '¶' => "sign",
+        '§' => "snake worm",
+        '$' => "gold coin money",
+        '¢' | '£' | '¥' | '₧' => "money coin",
+        '!' => "torch warning potion",
+        '<' | '>' => "stairs",
+        '@' => "person player hero",
+        '∙' | '·' => "floor ground speck",
+        '÷' => "bridge",
+        _ => "",
+    }
+}
+
+/// The glyphs with every word of `query` in their name, or failing that in their name and
+/// [`aliases`] (case ignored): the named ones first, in catalogue order; then those found by their
+/// other words, pictures before the ASCII signs (`tree` gives the club before the ampersand).
 /// An empty query finds nothing.
 pub fn find(query: &str) -> Vec<char> {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     if words.is_empty() {
         return Vec::new();
     }
-    all().into_iter().filter(|&c| {
-        let d = describe(c).to_lowercase();
-        words.iter().all(|w| d.contains(w.as_str()))
-    }).collect()
+    let has = |text: String| words.iter().all(|w| text.contains(w.as_str()));
+    let mut out: Vec<char> = all().into_iter().filter(|&c| has(describe(c).to_lowercase())).collect();
+    let mut more: Vec<char> = all().into_iter().filter(|&c| !out.contains(&c) && has(format!("{} {}", describe(c).to_lowercase(), aliases(c)))).collect();
+    more.sort_by_key(|c| c.is_ascii()); // stable: catalogue order within each
+    out.extend(more);
+    out
 }
 
 /// `U+2665` style text for a glyph.

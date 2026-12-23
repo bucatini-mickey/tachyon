@@ -96,6 +96,9 @@ pub struct Snap {
 
 /// The most items a recipe may name (a corrupt file cannot ask for a million).
 pub const MAX_ITEMS: usize = 4096;
+/// The farthest from the board's origin a recipe may put a part, so a corrupt number cannot
+/// overflow the arithmetic on positions.
+pub const MAX_AT: i32 = 1 << 20;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Assembly {
@@ -322,6 +325,9 @@ impl Assembly {
                     }
                     let num = |s: &str| s.parse::<i32>().map_err(|e| format!("line {n}: bad number '{s}': {e}"));
                     let (x, y, z) = (num(v[2])?, num(v[3])?, num(v[4])?);
+                    if [x, y, z].iter().any(|c| c.unsigned_abs() > MAX_AT as u32) {
+                        return Err(format!("line {n}: position {x} {y} {z} is too far out (at most {MAX_AT} either way)"));
+                    }
                     let rot = num(v[5])?;
                     if !(0..4).contains(&rot) {
                         return Err(format!("line {n}: turns is 0 to 3 quarter turns, not {rot}"));

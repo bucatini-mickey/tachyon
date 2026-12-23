@@ -33,6 +33,9 @@ pub enum WallStyle {
     Lines,
     /// Joined double lines `═║╔╬` (masonry).
     DoubleLines,
+    /// Every cell draws `wall_glyph`, like `Solid`, but it is something built: the view shows the
+    /// wall itself where it would look past natural ground to the surface above.
+    Built,
 }
 
 #[derive(Clone, Debug)]

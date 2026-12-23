@@ -22,3 +22,8 @@ opt-level = 3
 # Games live in their own repos beside this one (../Broadside) and depend on it by path.
 [workspace]
 members = ["."]
+
+# The Tokamak's own tests (examples are only built by default; this has `cargo test` run them too).
+[[example]]
+name = "tokamak"
+test = true

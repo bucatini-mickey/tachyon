@@ -93,3 +93,31 @@ fn palette_scheme_is_the_default_and_emits_only_palette_inks() {
         assert!(tachyon::palette::PALETTE.contains(&o));
     }
 }
+
+#[test]
+fn a_built_wall_shows_its_glyph_where_natural_ground_shows_the_surface_above() {
+    use tachyon::material::Material;
+    let mut mats = Materials::standard();
+    let oak = mats.add(Material { name: "oak".into(), wall_glyph: 'O', floor_glyphs: vec!['o'], style: WallStyle::Built, ..Default::default() });
+    let rock = mats.id("granite");
+    let mut world = World::new(5, 5, 3, mats);
+    for y in 0..5 {
+        for x in 0..5 {
+            world.set_tile(Pos::new(x, y, 0), Tile::Wall, rock);
+        }
+    }
+    // A wall at (1,2) and natural ground at (3,2), each with a floor on top.
+    for (x, m) in [(1, oak), (3, rock)] {
+        world.set_tile(Pos::new(x, 2, 0), Tile::Wall, m);
+        world.set_tile(Pos::new(x, 2, 1), Tile::Floor, m);
+    }
+    let scene = Scene::new(world, Things::new(), Clock::new(1.0, 12.0), 1);
+    let mut view = MapView::new();
+    view.center = Pos::new(2, 2, 0);
+    view.lighting = false;
+    let mut f = Frame::new(5, 5);
+    let area = f.rect();
+    view.draw(&scene, &mut f, area);
+    assert_eq!(f.get(1, 2).ch, 'O', "the built wall itself");
+    assert_ne!(f.get(3, 2).ch, scene.world.mats.get(rock).wall_glyph, "the ground's surface above the rock");
+}

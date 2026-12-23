@@ -87,6 +87,17 @@ pub fn check_name(name: &str) -> Result<(), String> {
     }
 }
 
+/// A thing's name: a [`check_name`] that also has no comma, since a part lists the things in a
+/// cell with commas between them (`key d floor oak | door, torch`).
+pub fn check_thing_name(name: &str) -> Result<(), String> {
+    check_name(name)?;
+    if name.contains(',') {
+        Err(format!("No , in the name of a thing (it splits the list of things in a part): {name}"))
+    } else {
+        Ok(())
+    }
+}
+
 /// One tag: no `|`, and no space (a space would make it two tags).
 pub fn check_tag(tag: &str) -> Result<(), String> {
     if tag.contains('|') {
@@ -762,9 +773,12 @@ impl Part {
     /// this part's origin. Open air with nothing in it does not count: it builds nothing.
     pub fn overlap(&self, other: &Part, at: Pos) -> usize {
         let mut n = 0;
-        for z in 0..other.bp.d {
-            for y in 0..other.bp.h {
-                for x in 0..other.bp.w {
+        // Only the cells of `other` inside this part's box can be shared (an assembly checks every
+        // pair of its parts, most of them far apart).
+        let inside = |start: i32, len: i32, mine: i32| start.saturating_neg().max(0)..mine.saturating_sub(start).min(len);
+        for z in inside(at.z, other.bp.d, self.bp.d) {
+            for y in inside(at.y, other.bp.h, self.bp.h) {
+                for x in inside(at.x, other.bp.w, self.bp.w) {
                     if other.content(x, y, z).is_some() && self.content(x + at.x, y + at.y, z + at.z).is_some() {
                         n += 1;
                     }

@@ -19,7 +19,7 @@
 //!  life/     body needs mind ai path species skills task job chore  creatures; how long work takes, doing it, meals and sleep
 //!  sea/      field craft ballistics sight         open water as fields; ships posed on it; shot; long sight
 //!  make/     atlas blueprint hydro worldgen lang library   authored world maps and structures; generated names; Tokamak files
-//!            assembly templates                    parts snapped together on sockets; the parts a generator picks from
+//!            assembly templates place              parts snapped together on sockets; the parts a generator picks from; placing them
 //!  draw/     frame view ui display glyphs         cell pictures of the world and its screens; how they reach the screen; the glyphs to choose from
 //!  backend/  term input app                       the terminal, input events and the main loop
 //! ```
@@ -45,7 +45,7 @@ pub use backend::{app, input, term};
 pub use base::{color, geom, noise, rng};
 pub use draw::{display, frame, glyphs, palette, ui, view};
 pub use grid::{clock, material, movement, scene, things, tile, vessel, world};
-pub use make::{assembly, atlas, blueprint, hydro, lang, library, templates, worldgen};
+pub use make::{assembly, atlas, blueprint, hydro, lang, library, place, templates, worldgen};
 pub use sea::{ballistics, craft, sight};
 pub use sim::{projectile, sound, weather};
 

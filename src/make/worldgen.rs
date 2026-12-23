@@ -70,6 +70,9 @@ pub struct Generated {
     pub sea_z: i32,
     /// Springs and drains for the scene's sim.
     pub sources: Vec<Source>,
+    /// For each column (row by row), the level a `GROUND` feature stands at: the land's floor, or
+    /// the sea's surface over water.
+    pub ground: Vec<i32>,
     /// Features in the area and where they land locally.
     pub features: Vec<(Feature, Pos)>,
 }
@@ -82,6 +85,11 @@ impl Generated {
     /// The other way: world metres, and metres above sea level.
     pub fn global(&self, p: Pos) -> (i32, i32, i32) {
         (p.x + self.origin.0, p.y + self.origin.1, p.z - self.sea_z)
+    }
+    /// The level of the ground at local (x, y); a column outside the area takes the nearest edge's.
+    pub fn ground_at(&self, x: i32, y: i32) -> i32 {
+        let (x, y) = (x.clamp(0, self.world.w - 1), y.clamp(0, self.world.h - 1));
+        self.ground[(y * self.world.w + x) as usize]
     }
 }
 
@@ -658,6 +666,7 @@ pub fn generate_with(atlas: &Atlas, set: &GenSettings, flow: &FlowSettings, ax0:
         features.push((f.clone(), Pos::new(lx, ly, z)));
     }
 
+    let ground = (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).map(|(x, y)| sea_z + col_h(x, y).max(0)).collect();
     crate::sim::light::compute_sky(&mut world, &mut std::collections::VecDeque::new());
     world.wake.wake_all();
     for i in 0..world.len() {
@@ -665,5 +674,5 @@ pub fn generate_with(atlas: &Atlas, set: &GenSettings, flow: &FlowSettings, ax0:
             world.temp[i] = world.ground_temp;
         }
     }
-    Generated { world, origin: (ox, oy), sea_z, sources: out_sources, features }
+    Generated { world, origin: (ox, oy), sea_z, sources: out_sources, ground, features }
 }

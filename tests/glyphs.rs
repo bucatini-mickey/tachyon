@@ -82,3 +82,17 @@ fn a_glyph_is_found_in_its_group_and_codes_read_back() {
         assert_eq!(glyphs::from_code(bad), None, "{bad}");
     }
 }
+
+#[test]
+fn a_search_finds_glyphs_by_what_an_author_would_call_them() {
+    assert_eq!(glyphs::find("tree")[0], '♣');
+    assert_eq!(glyphs::find("water")[0], '≈');
+    assert_eq!(glyphs::find("heart")[0], '♥');
+    let walls = glyphs::find("wall");
+    assert!(walls.contains(&'#') && walls.contains(&'█'), "{walls:?}");
+    assert!(glyphs::find("door").contains(&'∩'));
+    assert!(glyphs::find("zzzz").is_empty());
+    // Pictures come before punctuation among the ones found by another word.
+    let tree = glyphs::find("tree");
+    assert!(tree.iter().position(|&c| c == '♠') < tree.iter().position(|&c| c == '&'), "{tree:?}");
+}

@@ -282,14 +282,14 @@ Each block: **Exists** (file, function), **Sound** (conservation, stability, cos
   (M). T8 off-screen catch-up (M-L, after R3).
 
 ### 4.14 Tokamak
-- **Exists:** `examples/tokamak/main.rs` (Part, Library and Art tabs, undo, pickers, mouse, mirror, rect and room, flood
-  fill, sockets per cell with a direction and tag) and `src/make/library.rs` (`Entry`, `Part`, `Socket`, `Art`, parsers
-  with line numbers, `write_atomic`, `clean_file_name`). The atlas editor (heights, rocks, biomes, rivers, features) is a
-  separate program, `examples/editor`. `tokamak/broadside` is untracked and has a library but no parts or art yet.
-- **Missing for the vision:** a World tab (the atlas editor folded in); roads; snapping parts on sockets; any assembly
-  of parts; loading a plan and turning it into a generation schema; a link from library materials to physics
-  `Material`s; NPC routines placed in the editor. Usability gaps are in `docs/TOKAMAK_BACKLOG.md` (items 3 to 7 and
-  12 to 20 still open).
+- **Exists (23 Dec, tach-040):** `examples/tokamak` with Part, Assembly, World, Library, Art and Assets tabs: parts over
+  levels with sockets and roles, snapping and baking assemblies, placing them on an atlas seen through `MapView`
+  (`make/place` builds the same for a game), glyph choice with search, safe saving. The atlas editor (heights, rocks,
+  biomes, rivers, features) is still a separate program, `examples/editor`; its atlases open in the World tab.
+- **Missing for the vision:** painting land in the World tab (the atlas editor folded in); roads; loading a plan and
+  turning it into a generation schema; physics for library materials in the files themselves (the World tab borrows a
+  standard material's by name or tag); NPC routines placed in the editor. Smaller gaps are in
+  `docs/TOKAMAK_BACKLOG.md`.
 - **Design and next:** section 7.
 
 ## 5. Sound: design for `src/sim/sound.rs`
@@ -355,7 +355,8 @@ nothing).
 
 ## 7. Tokamak: roads, snapping parts, plans to schemas
 
-**T-a Fold the atlas editor in (M).** A fourth tab, World, from `examples/editor/atlas_mode.rs` (heights, rock, biome,
+**T-a Fold the atlas editor in (M).** *Part done (tach-040): the World tab places parts and assemblies; painting land
+is still in `examples/editor`.* A fourth tab, World, from `examples/editor/atlas_mode.rs` (heights, rock, biome,
 rivers, features). Keep `examples/editor` until the tab is at parity. Test: the editor's key-script snapshots reproduce
 in the tab.
 
@@ -365,13 +366,14 @@ with ramps; it crosses rivers with a ford or a bridge part (a socket-tagged part
 brush that lays the surface material and marks `road` sockets on the part's edge. Test: a road across a hill never has a
 step steeper than one level per 3 cells; it meets a river with a bridge when the river is deeper than 1 level.
 
-**T-c Snap parts on sockets (M).** Rules: two sockets join when their directions oppose (n to s, up to down) and their tags
+**T-c Snap parts on sockets (M).** *Done (tach-040, `make/assembly`).* Rules: two sockets join when their directions oppose (n to s, up to down) and their tags
 match (or a tag table says they may). `library::assemble(a, sa, b, sb) -> Placement` gives B's offset; a preview shows two
 parts joined; a check lists unmatched sockets and overlaps. Rotation and mirroring of parts (with sockets turned) come
 with this. Test: a wall part with `wall` sockets e and w joins a tower part's `wall` socket w with no overlap; a `door`
 tag refuses a `wall` tag; a rotated part's sockets point the right way.
 
-**T-d Castle components (S-M, mostly content).** A starter kit in the Broadside or Torpor project: wall run, corner tower,
+**T-d Castle components (S-M, mostly content).** *Done in the engine (tach-040): wall run, tower, gatehouse on a 4 m
+module, with a hut and a cottage (`library::STARTER_PARTS`, Assets tab `K`); keep and stair tower not drawn.* A starter kit in the Broadside or Torpor project: wall run, corner tower,
 gatehouse, keep, stair tower, each with sockets on a 4 m module. Test: the kit tiles a square curtain wall of any size
 that is a multiple of the module.
 

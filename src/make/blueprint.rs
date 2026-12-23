@@ -199,6 +199,9 @@ impl Blueprint {
                 _ => &[],
             }
         };
+        // A part with more kinds of cell than there are ASCII characters goes on into the letters
+        // beyond them, so two kinds never share one (they would load back as the same cell).
+        let mut beyond = ('\u{C0}'..=char::MAX).filter(|c| c.is_alphabetic());
         for c in self.cells.iter().flatten() {
             if keys.iter().any(|(_, k)| *k == c) {
                 continue;
@@ -206,7 +209,8 @@ impl Blueprint {
             let used = |ch: &char| keys.iter().any(|(k, _)| k == ch);
             // Furniture: the first letter of the first thing (b for a bed).
             let initial: Vec<char> = c.things.first().and_then(|t| t.chars().next()).map(|f| vec![f.to_ascii_lowercase(), f.to_ascii_uppercase()]).unwrap_or_default();
-            let ch = initial.iter().chain(preferred(c)).chain(pool.iter()).find(|ch| ch.is_ascii_graphic() && !used(ch)).copied().unwrap_or('?');
+            let ch = initial.iter().chain(preferred(c)).chain(pool.iter()).find(|ch| ch.is_ascii_graphic() && !used(ch)).copied();
+            let ch = ch.or_else(|| beyond.find(|ch| !used(ch))).unwrap_or('?');
             keys.push((ch, c));
         }
         let mut s = format!("tachyon-blueprint 1\nname {}\nsize {} {} {}\n", self.name, self.w, self.h, self.d);

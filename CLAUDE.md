@@ -30,10 +30,12 @@ src/
                                                  (+ sight::Field and ground_bands for first-person views)
   make/     atlas blueprint worldgen lang        authored world map + structures (text formats); generated names
             library hydro                        Tokamak's file formats (.tlib .tpart .tart); rivers and erosion on the atlas
+            assembly templates place             parts snapped together (.tasm), a generator's choice of them, and
+                                                 building atlas placements (`bp:`/`asm:` features) into a world
   draw/     frame view/ ui display palette       cell buffer (+ to_html/to_text); map view; widgets; ASCII + colour schemes; 16 inks, 4 shades
   backend/  term input app                       diffed terminal writer; input events; Game trait + main loop
-examples/          sandbox (test map), editor (atlas + 1 m builder), tokamak (parts and libraries),
-                   seaway (two brigs on a modelled sea)
+examples/          sandbox (test map), editor (atlas + 1 m builder), tokamak (the asset, part and world
+                   editor; its tests run with `cargo test`), seaway (two brigs on a modelled sea)
 web/pterm.ts       the web pseudo-terminal, same palette as draw/palette.rs (Grimoire keeps its own copy)
 tests/             one file per system; display.rs checks that what the engine draws reaches the screen as ASCII
 ```
@@ -46,6 +48,7 @@ tests/             one file per system; display.rs checks that what the engine d
 ## Checks
 - `cargo test --release -p tachyon` (engine), `cargo test --release` in `../Broadside` (the game).
 - `cargo run --release --example sandbox -- --bench 600`: ~4.2 ms/tick on 160x100x12 (fluid ~1.9, heat ~2.1, life ~0.04), draw ~1.6 ms. With `--fire`, life is the largest part (ROADMAP 4.4). `SimStats` has `life_us` and `things_us`, filled by `Scene::tick`.
+- Tokamak (`examples/tokamak`): `flows.rs` drives it by keys and clicks on temporary project folders, including a random-input test. Nothing may be lost quietly: overwriting asks and backs up, unsaved work is copied to `recovery/`, deletes go to `trash/`.
 - Snapshots: `--snapshot out.html` writes HTML + `.txt`; the sandbox applies `Display::from_env()`, so `TACHYON_SCHEME=terminal` shows that scheme. `snaps/` is gitignored; `../.claude/lum.js` reads a snapshot's brightness.
 - Windows Terminal is the target. Running examples lock their .exe; close them before rebuilding.
 

@@ -309,6 +309,13 @@ fn err(text: &str) -> String {
 }
 
 #[test]
+fn a_recipe_cannot_put_a_part_absurdly_far_out() {
+    let mut load = |_: &str| Ok(part("hut"));
+    let e = Assembly::from_text("tachyon-assembly 1\nname a\npart hut -2147483648 0 0 0 no\nend\n", &mut load).unwrap_err();
+    assert!(e.starts_with("line 3:") && e.contains("far out"), "{e}");
+}
+
+#[test]
 fn recipe_errors_name_their_line() {    assert!(err("hello\n").starts_with("line 1:"));
     assert!(err("tachyon-assembly 1\npart tower 0 0\nend\n").starts_with("line 2:"));
     assert!(err("tachyon-assembly 1\npart tower 0 0 0 9 no\nend\n").contains("0 to 3"));

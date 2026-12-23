@@ -78,6 +78,30 @@ Two scales. The **atlas** is the world map you author: each cell is a 32 x 32 m 
 
 `--snapshot out.html [--view n] [--local x,y] [--ticks n] [--keys "..."]` draws one screen headlessly; `--keys` plays a key script (e.g. `"Enter 3 Space Right*7 Down*5 Space"`).
 
+## Tokamak (assets, buildings and worlds)
+
+```
+cargo run --release --example tokamak                  (the last project, or "default")
+cargo run --release --example tokamak -- broadside     (or any project; tokamak.bat does the same)
+```
+
+A project is a folder, `tokamak/<project>/`, of plain text files: `library.tlib` (materials and things, each with a glyph and colours), `parts/*.tpart`, `assemblies/*.tasm`, `worlds/*.atlas` and `art/*.tart`.
+
+| Tab | What you do there |
+|---|---|
+| Part | build a piece cell by cell over several levels; sockets say where it joins others; `i` says what it is for |
+| Assembly | snap parts together on their sockets (`a`), bake them into one part (`B`), scatter a role as a generator would (`G`) |
+| World | put parts and assemblies on an atlas and see them as the engine builds them; `o` sees it as someone standing there |
+| Library | materials and things; `g` picks the glyph (`Ctrl+F` searches by name) and the colours |
+| Art | glyph pictures |
+| Assets | everything in one list, with what is wrong; rename, copy, trash; `K` adds a starter kit of parts |
+
+Everywhere: `?` shows the tab's keys, `Tab` changes tab, `Ctrl+S` saves (`Ctrl+A` all), `Ctrl+Z`/`Ctrl+Y` undo and redo, `Ctrl+N` new, `Ctrl+O` open, `Ctrl+P` project, `Esc` or `Ctrl+Q` quit (asks).
+
+Writing over another file asks first, the version of a file from before the session is kept in `backup/`, trashed files go to `trash/`, and unsaved work is copied to `recovery/` and offered back the next time.
+
+A game builds what a world places with `tachyon::place` (`load` reads a part from a project folder, `stamp_all` builds every placement into a generated area). Land is painted in the atlas editor above; an atlas made there can be brought into the Tokamak with `Ctrl+O` in the World tab. `--snapshot out.html [--keys "..."] [--size 120x40] [--root dir]` draws one screen headlessly.
+
 ## Tests
 
 ```
@@ -99,6 +123,7 @@ sim/      fluid gas heat light flames          physics over awake chunks
 life/     body needs mind ai path species skills task job chore  creatures; how long work takes, doing it, meals and sleep
 sea/      field craft ballistics sight         the sea as fields; ships posed on it; round shot; seeing over the horizon
 make/     atlas blueprint worldgen lang        authored world maps and structures; generated languages and names
+          hydro library assembly templates place   rivers; the Tokamak's files; parts snapped together and placed
 draw/     frame view ui display                cell pictures of the world and its screens; ASCII folding and colour schemes
 backend/  term input app                       the terminal, input events, the main loop (the only terminal code)
 ```
