@@ -551,6 +551,7 @@ Are you happy for Claude to draft line banks offline for you to edit, and which 
 Should NPCs who do not know a place say so, and should the player's own map knowledge come from asking (as in Morrowind's "follow the road north")?
 
 **Your answer:** Replicate Morrowind: NPCs know the local area, perhaps have a map of sorts, and relations with other NPCs, and act accordingly.
+- Confirmed by you on 14 Dec (Switchboard): yes, correct. The player's own map also grows from asking NPCs and finding maps.
 
 **Claude, 15 Nov: what changes.**
 - "Knowing the way" (7.5) is on by default, not optional. Each NPC knows their local area: their settlement and what surrounds it, their trade's places, roads they have travelled.
