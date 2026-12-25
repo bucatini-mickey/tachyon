@@ -515,6 +515,7 @@ impl Sandbox {
                     "o        overlay (heat, liquid ...)",
                     "m        1 or 2 chars per cell",
                     "g        lighting on/off   U hillsides",
+                    "P        parallax off / low / mid",
                     "L        carry a lantern",
                     "C        close doors around you",
                     "         walk off a raft to paddle",
@@ -935,6 +936,14 @@ impl Sandbox {
                 self.scene.clock.skip(3600.0);
                 self.say(format!("An hour passes. {}", self.scene.clock.label()));
             }
+            Key::Char('P') => {
+                self.view.parallax = if self.view.parallax <= 0.0 { 0.05 } else if self.view.parallax < 0.07 { 0.09 } else { 0.0 };
+                self.say(match self.view.parallax {
+                    p if p <= 0.0 => "Parallax off: one level at a time.",
+                    p if p < 0.07 => "Parallax low: levels above and below, scaled by height.",
+                    _ => "Parallax mid.",
+                });
+            }
             Key::Char('?') => self.help = !self.help,
             _ => {}
         }
@@ -964,6 +973,9 @@ fn main() -> io::Result<()> {
         game.wind = wi.min(WINDS.len() - 1);
     }
     game.set_weather();
+    if let Some(k) = arg("--parallax").and_then(|s| s.parse::<f32>().ok()) {
+        game.view.parallax = k; // terminal parallax (0.05 low, 0.09 mid)
+    }
 
     if let Some(n) = arg("--bench").and_then(|s| s.parse::<u32>().ok()) {
         println!("generated {w}x{h}x{d} ({:.2}M cells) in {gen_ms:.0} ms", game.scene.world.len() as f64 / 1e6);

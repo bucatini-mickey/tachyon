@@ -26,6 +26,7 @@ In every game: **Ctrl+T** cycles the colour scheme (natural, terminal = your ter
 | `f` | throw a firebolt: the game pauses, aim with the movement keys (`<` `>` change level), Enter throws, Esc cancels |
 | `v` | see everything / only what you can see |
 | `o` | overlays: temperature, liquid, gas, light, active chunks |
+| `P` | parallax off / low / mid: levels above swell, levels below shrink (`--parallax 0.05` headless) |
 | `m` | two characters per cell (the default, square in most fonts) or one |
 | `g` | lighting on/off |
 | `U` | show hillsides above you (on by default) or plain walls |

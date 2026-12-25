@@ -16,12 +16,19 @@
 //! rest is black. Lighting multiplies sky light (scaled by the time of day)
 //! and coloured dynamic light into every colour.
 //!
+//! With `parallax` above zero the view becomes terminal parallax instead
+//! (see `parallax.rs`): levels above and below are drawn too, scaled by
+//! height about a camera that glides after the centre, and what each cell
+//! showed can be asked for (`MapView::shown`).
+//!
 //! Backgrounds are kept for what they mean, classic-roguelike style: floors
 //! and walls are coloured glyphs on black, and only liquid, fire, gas, blood,
 //! items on furniture, highlights and overlays colour a cell's background.
 
 pub mod fov;
 pub mod inspect;
+mod parallax;
+pub use parallax::{Met, Shown, PARALLAX_UP};
 
 use crate::color::{ramp, Rgb};
 use crate::frame::{Cell, Frame};
@@ -103,6 +110,45 @@ fn stain(scene: &Scene, at: Pos, l: &mut Look) {
     }
 }
 
+/// Gas hanging in cell `i`: it tints the background, and thick enough it is all there is to see.
+fn in_gas(world: &World, i: usize, look: &mut Look) {
+    let g = world.gas[i];
+    if g == 0 {
+        return;
+    }
+    let m = world.mats.get(world.gas_mat[i]);
+    let (_, _, opacity) = m.gas_props();
+    let t = g as f32 / 255.0;
+    look.bg = look.bg.lerp(m.bg, (t * 1.6).min(0.85));
+    if g > opacity {
+        look.ch = if g > 200 { '▒' } else { '░' };
+        look.ch2 = look.ch;
+        look.fg = m.fg;
+        look.emissive = false;
+    }
+}
+
+/// Rain falling through open air at cell `i`, streaked along the wind. `p` says which streaks fall
+/// this tick (the cell on screen).
+fn rained_on(world: &World, i: usize, p: Pos, tick: u64, look: &mut Look) {
+    if world.rain > 0.0 && world.open_sky[i] && !world.tile[i].is_wall() && (hash3(p.x, p.y, p.z, tick as u32) & 1023) as f32 / 1024.0 < world.rain * 0.22 {
+        let (wx, wy) = world.wind;
+        look.ch = if wx.abs() + wy.abs() < 0.15 {
+            ','
+        } else if wx.abs() > 2.0 * wy.abs() {
+            '-'
+        } else if wy.abs() > 2.0 * wx.abs() {
+            '|'
+        } else if (wx > 0.0) == (wy < 0.0) {
+            '/'
+        } else {
+            '\\'
+        };
+        look.ch2 = if look.ch == '-' { '-' } else { ' ' };
+        look.fg = Rgb(150, 170, 205).lerp(look.fg, 0.3);
+    }
+}
+
 const VOID: Rgb = Rgb(6, 6, 9);
 const HAZE: Rgb = Rgb(26, 34, 60);
 /// Surfaces above the camera's level are hazed toward this, a little per level.
@@ -126,6 +172,16 @@ pub struct MapView {
     pub cursor: Option<Pos>,
     /// Cells to highlight (an aiming line, a selected area).
     pub marks: Vec<Pos>,
+    /// Terminal parallax: how much each level of height scales the view
+    /// (0 is the plain slice; 0.05 is the lab's "low", 0.09 "mid").
+    pub parallax: f32,
+    /// With parallax, the camera eases after `center` rather than jumping.
+    pub glide: bool,
+    cam: Option<[f32; 3]>,
+    pstamp: Vec<Stamp>,
+    /// The last parallax draw: how it looked, and what each cell showed.
+    lens: Option<parallax::Lens>,
+    shown: Vec<Shown>,
     fov: FovMap,
     /// Sight on the open levels above the observer's head (1, 2, ...).
     fov_up: Vec<FovMap>,
@@ -133,7 +189,7 @@ pub struct MapView {
     seen: Vec<bool>,
     light: LightMap,
     sources: Vec<LightSource>,
-    light_key: Option<(u64, i32, i32, i32, i32, i32)>,
+    light_key: Option<(u64, [i32; 6])>,
     stamp: Vec<Stamp>,
 }
 
@@ -156,6 +212,12 @@ impl MapView {
             sight_radius: 40,
             cursor: None,
             marks: Vec::new(),
+            parallax: 0.0,
+            glide: true,
+            cam: None,
+            pstamp: Vec::new(),
+            lens: None,
+            shown: Vec::new(),
             fov: FovMap::new(),
             fov_up: Vec::new(),
             up_open: 0,
@@ -279,15 +341,29 @@ impl MapView {
 
         // Dynamic light for the region (recomputed once per tick or on camera move).
         if self.lighting {
-            let m = 18;
-            let key = (tick, x0, y0, z, cols, rows);
+            // Parallax samples lower levels further out and draws a few levels up.
+            let (m, up) = if self.parallax > 0.0 {
+                (18.max((cols.max(rows) as f32 * 0.5 * (self.parallax_reach() - 1.0)).ceil() as i32 + 6), PARALLAX_UP.max(self.up_depth))
+            } else {
+                (18, self.up_depth.max(1))
+            };
+            let (lx0, ly0, lz0, lx1, ly1, lz1) = (x0 - m, y0 - m, z - depth - 1, x0 + cols + m, y0 + rows + m, z + up + 1);
+            // Keyed by the region lit, so turning parallax on or off lights what it newly draws.
+            let key = (tick, [lx0, ly0, lz0, lx1, ly1, lz1]);
             if self.light_key != Some(key) {
-                let (lx0, ly0, lz0, lx1, ly1, lz1) = (x0 - m, y0 - m, z - depth - 1, x0 + cols + m, y0 + rows + m, z + self.up_depth.max(1) + 1);
                 gather_sources(world, things, lx0, ly0, lz0, lx1, ly1, lz1, tick, &mut self.sources);
                 self.light.compute(world, lx0, ly0, lz0, lx1, ly1, lz1, &self.sources);
                 self.light_key = Some(key);
             }
         }
+
+        if self.parallax > 0.0 {
+            self.draw_parallax(scene, frame, area, cols, rows, z, day, tick);
+            return;
+        }
+        self.cam = None;
+        self.lens = None;
+        self.shown.clear();
 
         // Stamp things into a per-cell, per-level buffer: the top one wins.
         let levels = (depth + 1) as usize;
@@ -365,19 +441,7 @@ impl MapView {
 
         if visible {
             // Gas hanging in the air at this level.
-            let g = world.gas[i0];
-            if g > 0 {
-                let m = world.mats.get(world.gas_mat[i0]);
-                let (_, _, opacity) = m.gas_props();
-                let t = g as f32 / 255.0;
-                look.bg = look.bg.lerp(m.bg, (t * 1.6).min(0.85));
-                if g > opacity {
-                    look.ch = if g > 200 { '▒' } else { '░' };
-                    look.ch2 = look.ch;
-                    look.fg = m.fg;
-                    look.emissive = false;
-                }
-            }
+            in_gas(world, i0, &mut look);
             // Depth: dim and haze what lies below.
             if look.k > 0 {
                 let f = (1.0 - 0.17 * look.k as f32).max(0.2);
@@ -391,22 +455,7 @@ impl MapView {
                 look.bg = look.bg.mul3(l);
             }
             // Rain falling through open air, streaked along the wind.
-            if world.rain > 0.0 && world.open_sky[i0] && !world.tile[i0].is_wall() && (hash3(x, y, z, tick as u32) & 1023) as f32 / 1024.0 < world.rain * 0.22 {
-                let (wx, wy) = world.wind;
-                look.ch = if wx.abs() + wy.abs() < 0.15 {
-                    ','
-                } else if wx.abs() > 2.0 * wy.abs() {
-                    '-'
-                } else if wy.abs() > 2.0 * wx.abs() {
-                    '|'
-                } else if (wx > 0.0) == (wy < 0.0) {
-                    '/'
-                } else {
-                    '\\'
-                };
-                look.ch2 = if look.ch == '-' { '-' } else { ' ' };
-                look.fg = Rgb(150, 170, 205).lerp(look.fg, 0.3);
-            }
+            rained_on(world, i0, p, tick, &mut look);
         } else {
             look = Self::remembered(look);
         }
